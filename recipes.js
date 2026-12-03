@@ -14,6 +14,7 @@
     let recipes = [];
     let attachments = [];
     const expandedRecipes = new Set();
+    const collapsedGroups = new Set();
     let busy = false;
 
     async function getUser(){
@@ -33,10 +34,37 @@
             if(card.open) expandedRecipes.add(card.dataset.recipeId);
             else expandedRecipes.delete(card.dataset.recipeId);
         });
+        list.querySelectorAll("details.recipe-group").forEach(group => {
+            if(group.open) collapsedGroups.delete(group.dataset.group);
+            else collapsedGroups.add(group.dataset.group);
+        });
         list.replaceChildren();
         get("listMessage").textContent = matches.length ? "" :
             (search ? "No recipes match your search." : "No recipes yet. Add one to get started.");
+        const groups = new Map();
         for(const recipe of matches){
+            const name = (recipe.category || "").trim() || "Uncategorized";
+            const key = name.toLowerCase();
+            if(!groups.has(key)) groups.set(key,{name,recipes:[]});
+            groups.get(key).recipes.push(recipe);
+        }
+        const sortedGroups = [...groups.entries()].sort(([a,x],[b,y]) =>
+            (a === "uncategorized") - (b === "uncategorized") ||
+            x.name.localeCompare(y.name,undefined,{sensitivity:"base"}));
+        for(const [groupKey,group] of sortedGroups){
+        const section = document.createElement("details");
+        section.className = "recipe-group";
+        section.dataset.group = groupKey;
+        section.open = !!search || !collapsedGroups.has(groupKey);
+        const groupSummary = document.createElement("summary");
+        const groupTitle = document.createElement("h2");
+        groupTitle.textContent = group.name;
+        const groupCount = document.createElement("span");
+        groupCount.className = "badge";
+        groupCount.textContent = String(group.recipes.length);
+        groupSummary.append(groupTitle,groupCount);
+        section.append(groupSummary);
+        for(const recipe of group.recipes){
             const card = document.createElement("details");
             card.className = "recipe-card";
             card.dataset.recipeId = recipe.id;
@@ -50,12 +78,6 @@
             const title = document.createElement("h2");
             title.textContent = recipe.title;
             summary.append(title);
-            if(recipe.category){
-                const category = document.createElement("span");
-                category.className = "badge";
-                category.textContent = recipe.category;
-                summary.append(category);
-            }
             card.append(summary);
             for(const [field,heading] of [
                 ["ingredients","Ingredients and quantities"],
@@ -129,7 +151,9 @@
             remove.addEventListener("click",() => deleteRecipe(recipe,card));
             actions.append(edit,remove);
             card.append(actions);
-            list.append(card);
+            section.append(card);
+        }
+        list.append(section);
         }
     }
 

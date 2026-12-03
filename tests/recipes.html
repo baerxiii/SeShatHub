@@ -92,7 +92,11 @@ async function run(){
         await wait(() => get(".recipe-card"),type + " initial load");
         check(doc.querySelectorAll(".recipe-card").length === 1,type + " filters owner and type");
         check(!get(".recipe-card").open,type + " starts collapsed");
-        check(get(".recipe-card summary").textContent.includes(type === "food" ? "Dinner" : "Laundry"),type + " category visible");
+        check(get(".recipe-group summary").textContent.includes(type === "food" ? "Dinner" : "Laundry"),type + " category group visible");
+        get(".recipe-group summary").click();
+        check(!get(".recipe-group").open,type + " group collapses");
+        get(".recipe-group summary").click();
+        check(get(".recipe-group").open,type + " group expands");
         get(".recipe-card summary").click();
         check(get(".recipe-card").open,type + " expands on click");
         get("#searchBox").value = type === "food" ? "Pasta" : "Laundry";
