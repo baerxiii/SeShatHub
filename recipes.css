@@ -61,13 +61,29 @@ body{
     overflow-wrap:anywhere;
 }
 
-.recipe-card summary:focus-visible{
+.recipe-card summary:focus-visible,.recipe-category > summary:focus-visible{
     outline:2px solid #93c5fd;
     outline-offset:5px;
     border-radius:4px;
 }
 
-.recipe-card summary h2{
+.recipe-category{
+    margin-top:16px;
+}
+
+.recipe-category > summary{
+    cursor:pointer;
+    overflow-wrap:anywhere;
+    margin-bottom:12px;
+}
+
+.recipe-category > summary h2{
+    display:inline;
+    margin:0;
+    font-size:1.5rem;
+}
+
+.recipe-card summary h3{
     display:inline;
     margin:0 10px 0 0;
     font-size:1.35rem;

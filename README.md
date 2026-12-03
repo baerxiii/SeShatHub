@@ -91,7 +91,9 @@ The Home & Life section links to separate Household Recipes and Food Recipes
 pages. Each page can add, edit, search, and delete recipes, including their
 ingredients, instructions, and notes. Recipes belong to the signed-in user and
 are stored in Supabase; they are not shared between accounts.
-Select a recipe's name to expand or collapse its details and actions.
+Recipes are grouped by category; blank categories appear under Uncategorized.
+Select a category to expand or collapse it, and select a recipe's name to expand
+or collapse its details and actions. Search opens matching categories.
 
 Before using these pages, apply
 `supabase/migrations/20261108000000_recipes.sql` in the Supabase SQL Editor or

@@ -14,6 +14,8 @@
     let recipes = [];
     let attachments = [];
     const expandedRecipes = new Set();
+    const expandedCategories = new Set();
+    let showingSearch = false;
     let busy = false;
 
     async function getUser(){
@@ -33,103 +35,137 @@
             if(card.open) expandedRecipes.add(card.dataset.recipeId);
             else expandedRecipes.delete(card.dataset.recipeId);
         });
+        if(!showingSearch){
+            list.querySelectorAll("details.recipe-category").forEach(group => {
+                if(group.open) expandedCategories.add(group.dataset.category);
+                else expandedCategories.delete(group.dataset.category);
+            });
+        }
         list.replaceChildren();
+        showingSearch = Boolean(search);
         get("listMessage").textContent = matches.length ? "" :
             (search ? "No recipes match your search." : "No recipes yet. Add one to get started.");
+        const categories = new Map();
         for(const recipe of matches){
-            const card = document.createElement("details");
-            card.className = "recipe-card";
-            card.dataset.recipeId = recipe.id;
-            card.open = expandedRecipes.has(recipe.id);
-            card.addEventListener("toggle",() => {
-                if(!card.isConnected) return;
-                if(card.open) expandedRecipes.add(recipe.id);
-                else expandedRecipes.delete(recipe.id);
+            const name = (recipe.category || "").trim();
+            const key = name.toLowerCase() === "uncategorized" ? "" : name.toLowerCase();
+            if(!categories.has(key)) categories.set(key,{name:name || "Uncategorized",recipes:[]});
+            categories.get(key).recipes.push(recipe);
+        }
+        const sortedCategories = [...categories.entries()].sort(([a],[b]) =>
+            a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)
+        );
+        for(const [key,category] of sortedCategories){
+            const group = document.createElement("details");
+            group.className = "recipe-category";
+            group.dataset.category = key;
+            group.open = showingSearch || expandedCategories.has(key);
+            group.addEventListener("toggle",() => {
+                if(!group.isConnected || search) return;
+                if(group.open) expandedCategories.add(key);
+                else expandedCategories.delete(key);
             });
-            const summary = document.createElement("summary");
-            const title = document.createElement("h2");
-            title.textContent = recipe.title;
-            summary.append(title);
-            if(recipe.category){
-                const category = document.createElement("span");
-                category.className = "badge";
-                category.textContent = recipe.category;
-                summary.append(category);
+            const heading = document.createElement("summary");
+            const name = document.createElement("h2");
+            name.textContent = key ? category.name : "Uncategorized";
+            heading.append(name);
+            group.append(heading);
+            list.append(group);
+            for(const recipe of category.recipes){
+                const card = document.createElement("details");
+                card.className = "recipe-card";
+                card.dataset.recipeId = recipe.id;
+                card.open = expandedRecipes.has(recipe.id);
+                card.addEventListener("toggle",() => {
+                    if(!card.isConnected) return;
+                    if(card.open) expandedRecipes.add(recipe.id);
+                    else expandedRecipes.delete(recipe.id);
+                });
+                const summary = document.createElement("summary");
+                const title = document.createElement("h3");
+                title.textContent = recipe.title;
+                summary.append(title);
+                if(recipe.category){
+                    const category = document.createElement("span");
+                    category.className = "badge";
+                    category.textContent = recipe.category;
+                    summary.append(category);
+                }
+                card.append(summary);
+                for(const [field,heading] of [
+                    ["ingredients","Ingredients and quantities"],
+                    ["instructions","Instructions"],
+                    ["notes",type === "household" ? "Notes and precautions" : "Notes"]
+                ]){
+                    if(!recipe[field]) continue;
+                    const section = document.createElement("section");
+                    const name = document.createElement("h4");
+                    name.textContent = heading;
+                    const text = document.createElement("p");
+                    text.className = "recipe-text";
+                    text.textContent = recipe[field];
+                    section.append(name,text);
+                    card.append(section);
+                }
+                const attachmentSection = document.createElement("section");
+                attachmentSection.className = "attachments";
+                const attachmentHeading = document.createElement("h4");
+                attachmentHeading.textContent = "Images and PDFs";
+                attachmentSection.append(attachmentHeading);
+                const attachmentList = document.createElement("ul");
+                attachmentList.className = "attachment-list";
+                for(const attachment of attachments.filter(item => item.recipe_id === recipe.id)){
+                    const item = document.createElement("li");
+                    const name = document.createElement("span");
+                    name.textContent = attachment.file_name;
+                    const open = document.createElement("button");
+                    open.type = "button";
+                    open.className = "button open-attachment";
+                    open.textContent = "Open";
+                    open.addEventListener("click",() => openAttachment(attachment));
+                    const removeAttachment = document.createElement("button");
+                    removeAttachment.type = "button";
+                    removeAttachment.className = "button delete-button remove-attachment";
+                    removeAttachment.textContent = "Remove";
+                    removeAttachment.addEventListener("click",() => deleteAttachment(attachment,card));
+                    item.append(name,document.createElement("br"),open,removeAttachment);
+                    attachmentList.append(item);
+                }
+                attachmentSection.append(attachmentList);
+                const uploadLabel = document.createElement("label");
+                uploadLabel.textContent = "Select images or PDFs (up to 10 MB each)";
+                const input = document.createElement("input");
+                input.type = "file";
+                input.className = "attachment-input";
+                input.accept = ".pdf,image/jpeg,image/png,image/webp,image/gif";
+                input.multiple = true;
+                uploadLabel.append(input);
+                const upload = document.createElement("button");
+                upload.type = "button";
+                upload.className = "button upload-attachment";
+                upload.textContent = "Upload files";
+                upload.addEventListener("click",() => uploadAttachments(recipe,input,card));
+                const attachmentMessage = document.createElement("p");
+                attachmentMessage.className = "message attachment-message";
+                attachmentMessage.setAttribute("role","status");
+                attachmentSection.append(uploadLabel,upload,attachmentMessage);
+                card.append(attachmentSection);
+                const actions = document.createElement("div");
+                actions.className = "recipe-actions";
+                const edit = document.createElement("button");
+                edit.type = "button";
+                edit.className = "button edit-button";
+                edit.textContent = "Edit";
+                edit.addEventListener("click",() => openEdit(recipe));
+                const remove = document.createElement("button");
+                remove.type = "button";
+                remove.className = "button delete-button";
+                remove.textContent = "Delete";
+                remove.addEventListener("click",() => deleteRecipe(recipe,card));
+                actions.append(edit,remove);
+                card.append(actions);
+                group.append(card);
             }
-            card.append(summary);
-            for(const [field,heading] of [
-                ["ingredients","Ingredients and quantities"],
-                ["instructions","Instructions"],
-                ["notes",type === "household" ? "Notes and precautions" : "Notes"]
-            ]){
-                if(!recipe[field]) continue;
-                const section = document.createElement("section");
-                const name = document.createElement("h3");
-                name.textContent = heading;
-                const text = document.createElement("p");
-                text.className = "recipe-text";
-                text.textContent = recipe[field];
-                section.append(name,text);
-                card.append(section);
-            }
-            const attachmentSection = document.createElement("section");
-            attachmentSection.className = "attachments";
-            const attachmentHeading = document.createElement("h3");
-            attachmentHeading.textContent = "Images and PDFs";
-            attachmentSection.append(attachmentHeading);
-            const attachmentList = document.createElement("ul");
-            attachmentList.className = "attachment-list";
-            for(const attachment of attachments.filter(item => item.recipe_id === recipe.id)){
-                const item = document.createElement("li");
-                const name = document.createElement("span");
-                name.textContent = attachment.file_name;
-                const open = document.createElement("button");
-                open.type = "button";
-                open.className = "button open-attachment";
-                open.textContent = "Open";
-                open.addEventListener("click",() => openAttachment(attachment));
-                const removeAttachment = document.createElement("button");
-                removeAttachment.type = "button";
-                removeAttachment.className = "button delete-button remove-attachment";
-                removeAttachment.textContent = "Remove";
-                removeAttachment.addEventListener("click",() => deleteAttachment(attachment,card));
-                item.append(name,document.createElement("br"),open,removeAttachment);
-                attachmentList.append(item);
-            }
-            attachmentSection.append(attachmentList);
-            const uploadLabel = document.createElement("label");
-            uploadLabel.textContent = "Select images or PDFs (up to 10 MB each)";
-            const input = document.createElement("input");
-            input.type = "file";
-            input.className = "attachment-input";
-            input.accept = ".pdf,image/jpeg,image/png,image/webp,image/gif";
-            input.multiple = true;
-            uploadLabel.append(input);
-            const upload = document.createElement("button");
-            upload.type = "button";
-            upload.className = "button upload-attachment";
-            upload.textContent = "Upload files";
-            upload.addEventListener("click",() => uploadAttachments(recipe,input,card));
-            const attachmentMessage = document.createElement("p");
-            attachmentMessage.className = "message attachment-message";
-            attachmentMessage.setAttribute("role","status");
-            attachmentSection.append(uploadLabel,upload,attachmentMessage);
-            card.append(attachmentSection);
-            const actions = document.createElement("div");
-            actions.className = "recipe-actions";
-            const edit = document.createElement("button");
-            edit.type = "button";
-            edit.className = "button edit-button";
-            edit.textContent = "Edit";
-            edit.addEventListener("click",() => openEdit(recipe));
-            const remove = document.createElement("button");
-            remove.type = "button";
-            remove.className = "button delete-button";
-            remove.textContent = "Delete";
-            remove.addEventListener("click",() => deleteRecipe(recipe,card));
-            actions.append(edit,remove);
-            card.append(actions);
-            list.append(card);
         }
     }
 
