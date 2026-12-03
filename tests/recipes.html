@@ -91,6 +91,8 @@ async function run(){
         const get = selector => doc.querySelector(selector);
         await wait(() => get(".recipe-card"),type + " initial load");
         check(doc.querySelectorAll(".recipe-card").length === 1,type + " filters owner and type");
+        check(!get(".recipe-category").open,type + " category starts collapsed");
+        get(".recipe-category > summary").click();
         check(!get(".recipe-card").open,type + " starts collapsed");
         check(get(".recipe-card summary").textContent.includes(type === "food" ? "Dinner" : "Laundry"),type + " category visible");
         get(".recipe-card summary").click();
@@ -105,8 +107,8 @@ async function run(){
         check(!get(".recipe-card").open,type + " collapse survives search");
         get(".recipe-card summary").click();
         if(type === "food"){
-            check(get(".recipe-card h2").textContent === "Pasta <b>", "recipe title is rendered as text");
-            check(!get(".recipe-card h2 b"),"recipe HTML is not executed");
+            check(get(".recipe-card h3").textContent === "Pasta <b>", "recipe title is rendered as text");
+            check(!get(".recipe-card h3 b"),"recipe HTML is not executed");
         }
         get("#searchBox").value = "not found";
         get("#searchBox").dispatchEvent(new win.Event("input"));
@@ -142,7 +144,7 @@ async function run(){
         win.fail = "";
         get("#recipeForm").requestSubmit();
         await wait(() => !get("#recipeDialog").open && win.rows.some(row => row.title === "Updated"),type + " updated");
-        await wait(() => get(".recipe-card h2").textContent === "Updated",type + " update refresh");
+        await wait(() => get(".recipe-card h3").textContent === "Updated",type + " update refresh");
         check(get(".recipe-card").open,type + " expansion survives editing");
         const choose = files => {
             const transfer = new win.DataTransfer();
@@ -190,6 +192,51 @@ async function run(){
         check(win.rows.some(row => row.id === "other-id"),type + " other account unaffected");
         check(win.attachmentRows.length === 0 && Object.keys(win.objects).length === 0,type + " recipe deletion removes files");
         check(original.length > 0,type + " edit prefilled");
+        frame.remove();
+    }
+    for(const type of ["food","household"]){
+        const source = await (await fetch("../" + type + "-recipes.html")).text();
+        const frame = document.createElement("iframe");
+        document.body.append(frame);
+        frame.srcdoc = source.replace(
+            '<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"><\/script>\n<script src="seshat-core.js"><\/script>\n<script src="recipes.js"><\/script>',
+            '<script>(' + setup.toString() + ')();' +
+            'window.rows = ' + JSON.stringify([
+                {id:"1",user_id:"user",recipe_type:type,title:"First",category:" Dinner ",ingredients:"tomato"},
+                {id:"2",user_id:"user",recipe_type:type,title:"Second",category:"dinner",ingredients:"soap"},
+                {id:"3",user_id:"user",recipe_type:type,title:"Third",category:"Baking <b>"},
+                {id:"4",user_id:"user",recipe_type:type,title:"Fourth",category:" "},
+                {id:"5",user_id:"user",recipe_type:type,title:"Fifth",category:"Uncategorized"}
+            ]) + ';<\/script><script>' + js + '<\/script>'
+        );
+        await new Promise(resolve => {frame.onload = resolve;});
+        const win = frame.contentWindow;
+        const doc = frame.contentDocument;
+        const groups = () => [...doc.querySelectorAll(".recipe-category")];
+        const search = value => {
+            doc.querySelector("#searchBox").value = value;
+            doc.querySelector("#searchBox").dispatchEvent(new win.Event("input"));
+        };
+        await wait(() => groups().length === 3,type + " grouped load");
+        check(groups().map(group => group.querySelector("h2").textContent).join("|") ===
+            "Baking <b>|Dinner|Uncategorized",type + " sorted categories and safe text");
+        check(!groups()[0].querySelector("h2 b"),type + " category HTML is not executed");
+        check(groups()[1].querySelectorAll(".recipe-card").length === 2,type + " category case and whitespace");
+        check(groups()[2].querySelectorAll(".recipe-card").length === 2,type + " uncategorized recipes");
+        groups()[1].querySelector("summary").click();
+        search("soap");
+        check(groups().length === 1 && groups()[0].open &&
+            groups()[0].querySelector(".recipe-card h3").textContent === "Second",type + " search opens matching group");
+        search("not found");
+        check(groups().length === 0 && doc.querySelector("#listMessage").textContent.includes("No recipes match"),
+            type + " empty search results");
+        search("");
+        check(groups()[1].open && !groups()[0].open,type + " category state survives search");
+        groups()[1].querySelector(".edit-button").click();
+        doc.querySelector("#category").value = "Baking <b>";
+        doc.querySelector("#recipeForm").requestSubmit();
+        await wait(() => groups()[0].querySelectorAll(".recipe-card").length === 2,type + " category edit refresh");
+        check(groups()[1].querySelectorAll(".recipe-card").length === 1,type + " recipe moved between categories");
         frame.remove();
     }
     document.getElementById("result").textContent = "Recipe tests passed.";
