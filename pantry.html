@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SeShat Pantry</title>
+    <link rel="stylesheet" href="pantry.css">
+</head>
+<body>
+<header class="topbar">
+    <button id="openDrawer" class="icon-button" type="button" aria-label="Open lists" aria-controls="drawer" aria-expanded="false">☰</button>
+    <a class="brand" href="index.html">SeShat <strong>Pantry</strong></a>
+    <button id="historyButton" class="quiet-button" type="button">History</button>
+</header>
+
+<dialog id="drawer" class="drawer" aria-labelledby="drawerHeading">
+    <div class="drawer-header"><h2 id="drawerHeading">Your lists</h2><button id="closeDrawer" class="icon-button" type="button" aria-label="Close lists">×</button></div>
+    <p class="muted">Pick a list and keep moving.</p>
+    <nav id="listNavigation" aria-label="Shopping lists"></nav>
+    <form id="newListForm" class="new-list">
+        <label for="newListName">Create a list</label>
+        <div class="input-line"><input id="newListName" maxlength="120" placeholder="List name" required><button class="primary" type="submit">Add</button></div>
+        <p id="drawerStatus" role="status"></p>
+    </form>
+    <a class="dashboard-link" href="index.html">← Back to dashboard</a>
+</dialog>
+
+<main class="shell">
+    <p id="status" role="status" aria-live="polite"></p>
+    <section id="signedOut" class="empty" hidden>
+        <h1>Make room for easier shopping.</h1>
+        <p>Sign in on SeShatHub to keep your lists and shopping history together on your devices.</p>
+        <a class="primary link-button" href="index.html">Go to sign in</a>
+    </section>
+    <section id="listView" hidden>
+        <div class="list-heading">
+            <div><p class="eyebrow">YOUR SHOPPING LIST</p><h1 id="listTitle"></h1><p id="listProgress" class="muted"></p></div>
+            <button id="deleteList" type="button" class="quiet-button danger">Delete list</button>
+        </div>
+        <form id="addItemForm" class="add-item">
+            <label class="sr-only" for="itemName">Item name</label>
+            <input id="itemName" maxlength="200" placeholder="Add an item, e.g. milk" autocomplete="off" required>
+            <button class="primary" type="submit">Add <span aria-hidden="true">＋</span></button>
+        </form>
+        <p class="hint">Press Enter to add another. Tap a circle as you shop.</p>
+        <section class="items-section"><h2>Need <span id="needCount"></span></h2><div id="neededItems" class="items"></div></section>
+        <section class="items-section"><h2>In your cart <span id="checkedCount"></span></h2><div id="checkedItems" class="items"></div></section>
+        <div class="checkout-bar"><p id="checkoutHint" class="muted"></p><button id="checkoutButton" class="primary" type="button">Review &amp; finish</button></div>
+    </section>
+    <section id="noLists" class="empty" hidden><h1>Let's make a list.</h1><p>Create a list to start adding items.</p><button id="openDrawerEmpty" class="primary" type="button">Create a list</button></section>
+</main>
+
+<dialog id="editDialog" aria-labelledby="editHeading">
+    <form id="editForm" class="dialog-body">
+        <div class="dialog-heading"><h2 id="editHeading">Edit item</h2><button class="icon-button close-edit" type="button" aria-label="Close">×</button></div>
+        <label>Name <input id="editName" maxlength="200" required></label>
+        <div class="two-columns"><label>Quantity <input id="editQuantity" type="number" min="0.01" step="any" required></label><label>Unit <input id="editUnit" maxlength="40" placeholder="e.g. bag"></label></div>
+        <p id="editStatus" role="status"></p>
+        <button class="primary" type="submit">Save changes</button>
+    </form>
+</dialog>
+
+<dialog id="checkoutDialog" aria-labelledby="checkoutHeading">
+    <form id="checkoutForm" class="dialog-body">
+        <div class="dialog-heading"><div><p class="eyebrow">CHECKOUT</p><h2 id="checkoutHeading">Review your trip</h2></div><button id="closeCheckout" class="icon-button" type="button" aria-label="Close checkout">×</button></div>
+        <p class="muted">Review what you bought. Only checked items are removed from your list after the trip is saved.</p>
+        <div id="reviewItems" class="review-items"></div>
+        <button id="addExtra" class="secondary" type="button">＋ Add receipt item</button>
+        <label>Total paid <input id="tripTotal" type="number" min="0" max="9999999999.99" step="0.01" placeholder="Optional"></label>
+        <label>Receipt photo <input id="receiptFile" type="file" accept="image/jpeg,image/png,image/webp"></label>
+        <p class="hint">Optional. Saved privately with your trip (JPEG, PNG or WebP; up to 10 MB).</p>
+        <button id="scanReceipt" class="secondary" type="button">Read receipt text</button>
+        <p class="hint">OCR runs in your browser. The scanner downloads its code and language data on first use; review any suggestions carefully.</p>
+        <div id="ocrArea" hidden><label>Recognized text <textarea id="ocrText" rows="8"></textarea></label><div id="ocrSuggestions"></div></div>
+        <p id="checkoutStatus" role="status" aria-live="polite"></p>
+        <button id="saveTrip" class="primary" type="submit">Save trip &amp; clear checked items</button>
+    </form>
+</dialog>
+
+<dialog id="historyDialog" aria-labelledby="historyHeading">
+    <div class="dialog-body">
+        <div class="dialog-heading"><h2 id="historyHeading">Shopping history</h2><button id="closeHistory" class="icon-button" type="button" aria-label="Close history">×</button></div>
+        <p id="historyStatus" role="status"></p><div id="historyList"></div>
+    </div>
+</dialog>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="seshat-core.js"></script>
+<script src="pantry.js"></script>
+</body>
+</html>

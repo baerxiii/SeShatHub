@@ -1,6 +1,29 @@
 # SeShatHub
 The terminal hub for the SeShat Suite of apps.
 
+## SeShat Pantry
+
+Pantry uses the Hub's Supabase account. In the SQL Editor, run
+`supabase/migrations/20261204000000_pantry_tables.sql` once, followed by
+`supabase/migrations/20261204010000_pantry_checkout.sql`. If you already ran
+the Pantry table SQL supplied in chat, skip the first file. The checkout
+function is required before trips can be saved.
+
+Sign in on the Hub, create a list, add items, and check off what you buy.
+Review the checked items before saving a trip; saving removes only those
+items from the list in the same database transaction. An interrupted save can
+be retried safely from the same browser tab. Receipt photos are optional and
+stored in the private `pantry-receipts` bucket. Trip history opens a
+short-lived link to the photo.
+
+Receipt OCR is optional and uses Tesseract.js locally in the browser, not
+Gemini. The browser downloads the OCR library and English language data on
+first use; no receipt image is sent to an OCR service. OCR suggestions can be
+wrong or duplicate list items, so review them before adding them to a trip.
+The photo can also be saved without scanning. The site and cloud data require
+an internet connection, and the scanner supports JPEG, PNG, and WebP images
+up to 10 MB. No Gemini key or Edge Function is needed.
+
 ## Browser push reminders
 
 The Hub uses standard Web Push, not OneSignal. Each authenticated user can

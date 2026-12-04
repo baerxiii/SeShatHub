@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pantry tests</title></head>
+<body><pre id="result">Running…</pre>
+<script>
+async function run() {
+    const source = await (await fetch("../pantry.html")).text();
+    const js = await (await fetch("../pantry.js")).text();
+    const setup = function () {
+        window.confirm = () => true;
+        window.rows = {
+            pantry_lists: [{id:"list-1", user_id:"user", name:"Weekly"}],
+            pantry_items: [
+                {id:"item-1", user_id:"user", list_id:"list-1", name:"Milk", quantity:1, unit:"", checked:false},
+                {id:"item-2", user_id:"user", list_id:"list-1", name:"Bread", quantity:1, unit:"", checked:false}
+            ],
+            pantry_trips: [], pantry_trip_items: []
+        };
+        window.objects = {};
+        window.calls = [];
+        window.seshat = {supabase:{
+            auth:{getUser:async () => ({data:{user:{id:"user"}},error:null})},
+            storage:{from:() => ({
+                upload:async (path, file) => { window.objects[path] = file.name; return {error:null}; },
+                createSignedUrl:async path => ({data:{signedUrl:"https://example.test/" + path},error:null})
+            })},
+            from:table => {
+                let op = "select", value, filters = [];
+                const query = {
+                    select:() => query,
+                    insert:v => {op = "insert"; value = v; return query;},
+                    update:v => {op = "update"; value = v; return query;},
+                    delete:() => {op = "delete"; return query;},
+                    eq:(key,v) => {filters.push([key,v]); return query;},
+                    order:() => query,
+                    then:(resolve,reject) => {
+                        const rows = window.rows[table];
+                        const matches = rows.filter(row => filters.every(([key,v]) => row[key] === v));
+                        if (op === "insert") rows.push({id:crypto.randomUUID(),quantity:1,unit:"",checked:false,...value});
+                        if (op === "update") matches.forEach(row => Object.assign(row,value));
+                        if (op === "delete") window.rows[table] = rows.filter(row => !matches.includes(row));
+                        return Promise.resolve({data:matches.map(row => ({...row})),error:null}).then(resolve,reject);
+                    }
+                };
+                return query;
+            },
+            rpc:async (name, payload) => {
+                window.calls.push(JSON.parse(JSON.stringify(payload)));
+                if (!window.rows.pantry_trips.some(row => row.id === payload.p_trip_id)) {
+                    window.rows.pantry_trips.push({id:payload.p_trip_id,user_id:"user",list_name:"Weekly",total:payload.p_total,receipt_path:payload.p_receipt_path,completed_at:new Date().toISOString()});
+                    payload.p_items.forEach(item => window.rows.pantry_trip_items.push({...item,trip_id:payload.p_trip_id,user_id:"user"}));
+                    window.rows.pantry_items = window.rows.pantry_items.filter(item => !payload.p_item_ids.includes(item.id));
+                }
+                if (window.loseResponse) { window.loseResponse = false; return {error:{message:"Connection lost"}}; }
+                return {data:payload.p_trip_id,error:null};
+            }
+        }};
+        window.Tesseract = {createWorker:async () => ({
+            recognize:async () => ({data:{text:"MILK 3.99\nTOTAL 3.99"}}),
+            terminate:async () => {}
+        })};
+    };
+    const check = (condition,message) => { if (!condition) throw Error(message); };
+    const wait = async (condition,message) => {
+        for (let i=0;i<200;i++) { if (condition()) return; await new Promise(resolve => setTimeout(resolve,10)); }
+        throw Error("Timed out: " + message);
+    };
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    frame.srcdoc = source.replace(
+        '<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"><\/script>\n<script src="seshat-core.js"><\/script>\n<script src="pantry.js"><\/script>',
+        '<script>(' + setup.toString() + ')();<\/script><script>' + js + '<\/script>'
+    );
+    await new Promise(resolve => frame.onload = resolve);
+    const win = frame.contentWindow, doc = frame.contentDocument, get = id => doc.getElementById(id);
+    await wait(() => get("neededItems").querySelectorAll(".item").length === 2,"items loaded");
+    check(get("checkoutButton").disabled,"cannot checkout without checked items");
+    get("itemName").value = "Eggs";
+    get("addItemForm").requestSubmit();
+    await wait(() => get("neededItems").querySelectorAll(".item").length === 3,"quick add");
+    get("neededItems").querySelector(".check").click();
+    await wait(() => get("checkedItems").querySelectorAll(".item").length === 1,"check item");
+    get("checkoutButton").click();
+    const file = new win.File(["picture"],"receipt.jpg",{type:"image/jpeg"});
+    const transfer = new win.DataTransfer(); transfer.items.add(file);
+    get("receiptFile").files = transfer.files;
+    get("scanReceipt").click();
+    await wait(() => get("ocrText").value.includes("MILK"),"OCR result");
+    check(get("ocrSuggestions").querySelectorAll("button").length === 1,"total is not suggested as item");
+    get("ocrSuggestions").querySelector("button").click();
+    check(get("reviewItems").children.length === 2,"OCR candidate added for review");
+    get("tripTotal").value = "3.99";
+    win.loseResponse = true;
+    get("checkoutForm").requestSubmit();
+    await wait(() => get("checkoutStatus").textContent.includes("Connection lost"),"lost response");
+    check(win.rows.pantry_items.length === 2,"only checked item removed");
+    check(win.rows.pantry_trips.length === 1,"trip recorded");
+    check(Object.keys(win.objects).length === 1,"receipt uploaded");
+    get("checkoutForm").requestSubmit();
+    await wait(() => !get("checkoutDialog").open,"retry succeeds");
+    check(win.rows.pantry_trips.length === 1,"retry does not duplicate trip");
+    check(win.calls[0].p_trip_id === win.calls[1].p_trip_id,"retry uses same trip ID");
+    get("historyButton").click();
+    await wait(() => get("historyList").querySelector("details"),"history loaded");
+    check(get("historyList").textContent.includes("Milk"),"trip includes reviewed items");
+    get("historyList").querySelector("button").click();
+    await wait(() => get("historyList").querySelector("a"),"signed receipt link");
+    get("openDrawer").click();
+    get("newListName").value = "Camping";
+    get("newListForm").requestSubmit();
+    await wait(() => get("listTitle").textContent === "Camping","create and select list");
+    get("openDrawer").click();
+    [...get("listNavigation").querySelectorAll("button")].find(button => button.textContent === "Weekly").click();
+    await wait(() => get("listTitle").textContent === "Weekly","switch lists");
+    document.getElementById("result").textContent = "Pantry tests passed.";
+}
+run().catch(error => { console.error(error); document.getElementById("result").textContent = "Pantry tests failed: " + error.message; });
+</script></body></html>
