@@ -16,7 +16,7 @@
         if (text !== undefined) el.textContent = text;
         return el;
     };
-    let user, lists = [], items = [], activeId = null, editingId = null, busy = false;
+    let user, lists = [], items = [], priceMemory = [], activeId = null, editingId = null, busy = false, depositOverride = false;
     let checkoutId = null, checkoutListId = null, checkoutIds = [], uploadedPath = null, pendingSave = null;
     const pendingKey = () => "seshat_pantry_pending_trip_" + user.id;
 
@@ -67,6 +67,60 @@
             : [];
         renderItems();
     }
+    async function loadPriceMemory() {
+        priceMemory = assertResult(await sb.from("pantry_price_memory").select("*").eq("user_id", user.id)) || [];
+        get("rememberedItems").replaceChildren(...priceMemory.map(item => {
+            const option = $("option"); option.value = item.name; return option;
+        }));
+    }
+    function findMemory(name) {
+        return priceMemory.find(item => item.name_key === name.trim().toLowerCase());
+    }
+    function itemDefaults(name) {
+        const memory = findMemory(name);
+        const original = window.pantryPricing.defaults(name);
+        if (!memory) return original;
+        return {
+            unit: memory.unit || "",
+            estimated_unit_price: memory.estimated_unit_price,
+            package_type: memory.package_type, package_count: memory.package_count,
+            size_value: memory.size_value, size_unit: memory.size_unit,
+            tax_class: memory.tax_class, deposit_containers: memory.deposit_containers
+        };
+    }
+    const money = value => "$" + Number(value).toFixed(2);
+    function renderEstimate() {
+        const estimate = window.pantryPricing.estimate(items);
+        get("estimateTotal").textContent = money(estimate.total);
+        get("estimateBreakdown").textContent = `Items ${money(estimate.subtotal)} · estimated tax ${money(estimate.tax)} · deposits ${money(estimate.deposits)}`;
+        const notes = [];
+        if (estimate.missingPrices) notes.push(`${estimate.missingPrices} item(s) have no price`);
+        if (estimate.unknownTax) notes.push(`${estimate.unknownTax} priced item(s) have unknown tax`);
+        notes.push("BC estimates only; check tax, deposits and any recycling fees on your receipt");
+        get("estimateWarning").textContent = notes.join(" · ") + ".";
+    }
+    function openItemDialog(item) {
+        editingId = item.id || null;
+        get("editHeading").textContent = editingId ? "Edit item" : "Add item";
+        get("saveItemDetails").textContent = editingId ? "Save changes" : "Add item";
+        get("editName").value = item.name || "";
+        get("editQuantity").value = item.quantity || 1;
+        get("editUnit").value = item.unit || "";
+        get("editPackage").value = item.package_type || "each";
+        get("editPackCount").value = item.package_count || 1;
+        get("editSize").value = item.size_value ?? "";
+        get("editSizeUnit").value = item.size_unit || "";
+        get("editPrice").value = item.estimated_unit_price ?? "";
+        get("editTax").value = item.tax_class || "unknown";
+        get("editDeposit").value = item.deposit_containers ?? 0;
+        depositOverride = false;
+        showMessage("editStatus", "");
+        get("editDialog").showModal();
+    }
+    get("openItemDetails").addEventListener("click", () => {
+        const name = get("itemName").value.trim();
+        openItemDialog({name, ...itemDefaults(name)});
+    });
     function renderLists() {
         const nav = get("listNavigation");
         nav.replaceChildren();
@@ -95,6 +149,7 @@
         get("listProgress").textContent = `${items.length - bought} needed · ${bought} in your cart`;
         get("checkoutHint").textContent = bought ? `${bought} item${bought === 1 ? "" : "s"} ready to save` : "Check items as you shop.";
         get("checkoutButton").disabled = !bought;
+        renderEstimate();
         for (const item of items) {
             const row = $("div", "item" + (item.checked ? " checked" : ""));
             const toggle = $("button", "check", item.checked ? "✓" : "");
@@ -105,17 +160,22 @@
                 await loadItems();
             }));
             const name = $("div", "item-name", item.name);
-            if (Number(item.quantity) !== 1 || item.unit) name.append($("small", "", `${item.quantity} ${item.unit || ""}`.trim()));
+            const size = item.size_value ? ` · ${item.size_value} ${item.size_unit || ""}` : "";
+            const pack = item.package_count > 1 ? ` · ${item.package_count} per ${item.package_type}` : item.package_type && item.package_type !== "each" ? ` · ${item.package_type}` : "";
+            const price = item.estimated_unit_price !== null && item.estimated_unit_price !== undefined ? ` · est. ${money(Number(item.quantity) * Number(item.estimated_unit_price))}` : " · price unknown";
+            const comparison = window.pantryPricing.unitCost(item);
+            name.append($("small", "", `${item.quantity} ${item.unit || ""}${pack}${size}${price}${comparison ? " · " + comparison : ""}`.trim()));
             const edit = $("button", "quiet-button", "Edit");
             edit.type = "button";
             edit.setAttribute("aria-label", "Edit " + item.name);
-            edit.addEventListener("click", () => {
-                editingId = item.id;
-                get("editName").value = item.name;
-                get("editQuantity").value = item.quantity;
-                get("editUnit").value = item.unit;
-                get("editDialog").showModal();
-            });
+            edit.addEventListener("click", () => openItemDialog(item));
+            const flipp = $("a", "flipp-link", "Flipp");
+            const url = new URL("https://flipp.com/search");
+            url.searchParams.set("q", item.name);
+            const postal = localStorage.getItem("pantry_flipp_postal") || "";
+            if (postal) url.searchParams.set("postal_code", postal.replace(/\s/g, ""));
+            flipp.href = url.href; flipp.target = "_blank"; flipp.rel = "noopener noreferrer";
+            flipp.setAttribute("aria-label", "Find " + item.name + " on Flipp");
             const remove = $("button", "quiet-button danger", "×");
             remove.type = "button";
             remove.setAttribute("aria-label", "Remove " + item.name);
@@ -126,7 +186,7 @@
                     await loadItems();
                 });
             });
-            row.append(toggle, name, edit, remove);
+            row.append(toggle, name, flipp, edit, remove);
             (item.checked ? checked : needed).append(row);
         }
         if (!needed.childElementCount) needed.append($("p", "muted", "Nothing needed right now."));
@@ -150,9 +210,13 @@
         run(async () => {
             const name = get("itemName").value.trim();
             if (!name) throw new Error("Enter an item name.");
-            assertResult(await sb.from("pantry_items").insert({user_id: user.id, list_id: activeId, name}));
+            const remembered = findMemory(name);
+            assertResult(await sb.from("pantry_items").insert({user_id: user.id, list_id: activeId, name, ...itemDefaults(name)}));
             get("itemName").value = "";
             await loadItems();
+            get("priceHint").textContent = remembered
+                ? `Used the last reviewed price and package for ${name}. Check size and price with Edit.`
+                : "Press Enter to add another. Use Edit for quantity, size and pricing.";
             get("itemName").focus();
         });
     });
@@ -161,10 +225,62 @@
         run(async () => {
             const name = get("editName").value.trim(), quantity = Number(get("editQuantity").value);
             if (!name || !Number.isFinite(quantity) || quantity <= 0) throw new Error("Enter a name and a valid quantity.");
-            assertResult(await sb.from("pantry_items").update({name, quantity, unit: get("editUnit").value.trim()}).eq("user_id", user.id).eq("id", editingId));
+            const packageCount = Number(get("editPackCount").value), depositContainers = Number(get("editDeposit").value);
+            if (!Number.isInteger(packageCount) || packageCount < 1 || !Number.isInteger(depositContainers) || depositContainers < 0) throw new Error("Enter whole numbers for package and deposit counts.");
+            if (depositContainers > 0 && !Number.isInteger(quantity)) throw new Error("Use a whole quantity for deposit-bearing packages.");
+            const size = get("editSize").value, sizeUnit = get("editSizeUnit").value;
+            if (!!size !== !!sizeUnit) throw new Error("Enter both a size and its unit, or leave both blank.");
+            const values = {
+                name, quantity, unit: get("editUnit").value.trim(),
+                package_type: get("editPackage").value, package_count: packageCount,
+                size_value: size || null, size_unit: sizeUnit,
+                estimated_unit_price: get("editPrice").value || null,
+                tax_class: get("editTax").value, deposit_containers: depositContainers
+            };
+            if (editingId) {
+                assertResult(await sb.from("pantry_items").update(values).eq("user_id", user.id).eq("id", editingId));
+            } else {
+                assertResult(await sb.from("pantry_items").insert({...values, user_id:user.id, list_id:activeId}));
+                get("itemName").value = "";
+            }
             get("editDialog").close();
             await loadItems();
         }, "editStatus");
+    });
+    get("editDeposit").addEventListener("input", () => { depositOverride = true; });
+    function suggestDeposit() {
+        if (depositOverride) return;
+        const detected = window.pantryPricing.defaults(get("editName").value);
+        const type = get("editPackage").value;
+        if (detected.tax_class !== "gst_pst" && detected.tax_class !== "gst") return;
+        if (["case", "carton", "pack", "can", "bottle"].includes(type)) {
+            get("editDeposit").value = ["can", "bottle"].includes(type) ? 1 : get("editPackCount").value;
+        } else {
+            get("editDeposit").value = 0;
+        }
+    }
+    get("editPackage").addEventListener("change", suggestDeposit);
+    get("editPackCount").addEventListener("input", suggestDeposit);
+    get("editName").addEventListener("change", () => {
+        const detected = window.pantryPricing.defaults(get("editName").value);
+        if (get("editTax").value === "unknown" && detected.tax_class !== "unknown") get("editTax").value = detected.tax_class;
+        suggestDeposit();
+    });
+    get("itemName").addEventListener("input", () => {
+        const memory = findMemory(get("itemName").value);
+        get("priceHint").textContent = memory
+            ? `Last reviewed: ${memory.estimated_unit_price === null ? "price unknown" : money(memory.estimated_unit_price) + " per " + (memory.unit || memory.package_type)} · ${memory.package_count} per ${memory.package_type}${memory.size_value ? ` · ${memory.size_value} ${memory.size_unit}` : ""}. Review after adding.`
+            : "Press Enter to add another. Use Edit for quantity, size and pricing.";
+    });
+    get("postalCode").value = localStorage.getItem("pantry_flipp_postal") || "";
+    get("postalForm").addEventListener("submit", event => {
+        event.preventDefault();
+        const code = get("postalCode").value.toUpperCase().replace(/\s/g, "");
+        if (code && !/^[A-Z]\d[A-Z]\d[A-Z]\d$/.test(code)) { showMessage("postalStatus", "Enter a Canadian postal code or leave it blank.", true); return; }
+        localStorage.setItem("pantry_flipp_postal", code ? code.slice(0, 3) + " " + code.slice(3) : "");
+        get("postalCode").value = localStorage.getItem("pantry_flipp_postal") || "";
+        showMessage("postalStatus", "Saved on this device.");
+        renderItems();
     });
     get("deleteList").addEventListener("click", () => {
         if (!activeList() || !window.confirm(`Delete "${activeList().name}" and all items in it? Shopping history will be kept.`)) return;
@@ -175,6 +291,7 @@
     });
 
     function addReviewItem(item, extra = false) {
+        const defaults = {...window.pantryPricing.defaults(item.name || ""), ...item};
         const row = $("div", "review-item");
         row.dataset.sourceId = item.id || "";
         const top = $("div", "row-top");
@@ -195,7 +312,34 @@
             if (label === "Unit") input.maxLength = 40;
             wrapper.append(input); fields.append(wrapper);
         }
-        row.append(top, fields); get("reviewItems").append(row);
+        const details = $("details", "review-details");
+        details.open = true;
+        details.append($("summary", "", "Review package, size and tax"));
+        const grid = $("div", "review-fields");
+        const addSelect = (label, field, options, value) => {
+            const wrapper = $("label", "", label), input = $("select");
+            input.dataset.field = field;
+            options.forEach(([key, text]) => {
+                const option = $("option", "", text); option.value = key; input.append(option);
+            });
+            input.value = value;
+            wrapper.append(input); grid.append(wrapper);
+        };
+        const addNumber = (label, field, value, min, step) => {
+            const wrapper = $("label", "", label), input = $("input");
+            input.type = "number"; input.dataset.field = field; input.min = min;
+            input.step = step; input.value = value ?? "";
+            if (field !== "size_value") input.required = true;
+            wrapper.append(input); grid.append(wrapper);
+        };
+        addSelect("Package", "package_type", [["each","Each"],["case","Case"],["carton","Carton"],["pack","Pack"],["can","Can"],["bottle","Bottle"],["box","Box"],["bag","Bag"],["other","Other"]], defaults.package_type || "each");
+        addNumber("Items per package", "package_count", defaults.package_count || 1, "1", "1");
+        addNumber("Size per item", "size_value", defaults.size_value, "0.001", "any");
+        addSelect("Size unit", "size_unit", [["","None"],["mL","mL"],["L","L"],["g","g"],["kg","kg"],["oz","oz"],["lb","lb"]], defaults.size_unit || "");
+        addSelect("Tax class", "tax_class", [["unknown","Unknown"],["exempt","Exempt"],["gst","GST 5%"],["gst_pst","GST + PST 12%"],["gst_liquor","GST + liquor PST 15%"]], defaults.tax_class || "unknown");
+        addNumber("Deposit containers per package", "deposit_containers", defaults.deposit_containers ?? 0, "0", "1");
+        details.append(grid);
+        row.append(top, fields, details); get("reviewItems").append(row);
     }
     get("checkoutButton").addEventListener("click", () => {
         const checked = items.filter(item => item.checked);
@@ -204,7 +348,7 @@
         checkoutIds = checked.map(item => item.id); uploadedPath = null; pendingSave = null;
         get("reviewItems").replaceChildren();
         checked.forEach(item => addReviewItem(item));
-        get("tripTotal").value = ""; get("receiptFile").value = "";
+        get("tripTotal").value = ""; get("tripTax").value = ""; get("tripDeposit").value = ""; get("receiptFile").value = "";
         get("ocrText").value = ""; get("ocrArea").hidden = true; get("ocrSuggestions").replaceChildren();
         showMessage("checkoutStatus", "");
         get("checkoutDialog").showModal();
@@ -226,12 +370,29 @@
         suggestions.replaceChildren();
         const candidates = scanCandidates(get("ocrText").value);
         if (!candidates.length) { suggestions.append($("p", "hint", "No item suggestions found. You can add items manually.")); return; }
-        suggestions.append($("p", "hint", "Optional: add a recognized line as an extra item. Check for duplicates and correct mistakes."));
+        suggestions.append($("p", "hint", "Match a line to a checked item or add it as an extra. Check all names and prices."));
         candidates.forEach(candidate => {
-            const button = $("button", "secondary", `Add ${candidate.name} · $${candidate.line_total}`);
+            const row = $("div", "ocr-suggestion"), label = $("label", "", `${candidate.name} · $${candidate.line_total}`);
+            const select = $("select");
+            select.setAttribute("aria-label", `Match ${candidate.name}`);
+            const extra = $("option", "", "Add as extra"); extra.value = "extra"; select.append(extra);
+            Array.from(get("reviewItems").children).filter(item => item.dataset.sourceId).forEach(item => {
+                const option = $("option", "", `Match: ${item.querySelector(".row-top input").value}`);
+                option.value = item.dataset.sourceId; select.append(option);
+            });
+            label.append(select);
+            const button = $("button", "secondary", "Apply");
             button.type = "button";
-            button.addEventListener("click", () => { addReviewItem(candidate, true); button.disabled = true; });
-            suggestions.append(button);
+            button.addEventListener("click", () => {
+                if (select.value === "extra") addReviewItem(candidate, true);
+                else {
+                    const match = Array.from(get("reviewItems").children).find(item => item.dataset.sourceId === select.value);
+                    if (!match) { showMessage("checkoutStatus", "That item is no longer available for matching.", true); return; }
+                    match.querySelector('[data-field="Line total"]').value = candidate.line_total;
+                }
+                button.disabled = true; select.disabled = true;
+            });
+            row.append(label, button); suggestions.append(row);
         });
     }
     get("ocrText").addEventListener("change", showSuggestions);
@@ -277,15 +438,21 @@
             name: row.querySelector(".row-top input").value.trim(),
             quantity: Number(row.querySelector('[data-field="Quantity"]').value),
             unit: row.querySelector('[data-field="Unit"]').value.trim(),
-            line_total: row.querySelector('[data-field="Line total"]').value || null
+            line_total: row.querySelector('[data-field="Line total"]').value || null,
+            package_type: row.querySelector('[data-field="package_type"]').value,
+            package_count: Number(row.querySelector('[data-field="package_count"]').value),
+            size_value: row.querySelector('[data-field="size_value"]').value || null,
+            size_unit: row.querySelector('[data-field="size_unit"]').value,
+            tax_class: row.querySelector('[data-field="tax_class"]').value,
+            deposit_containers: Number(row.querySelector('[data-field="deposit_containers"]').value)
         }));
     }
     function lockReview(locked) {
-        get("checkoutForm").querySelectorAll("input, textarea, button:not(#saveTrip)").forEach(el => { el.disabled = locked; });
+        get("checkoutForm").querySelectorAll("input, textarea, select, button:not(#saveTrip)").forEach(el => { el.disabled = locked; });
         get("saveTrip").textContent = locked ? "Retry saving trip" : "Save trip & clear checked items";
     }
     async function submitPending() {
-        const result = await sb.rpc("pantry_finish_trip", pendingSave);
+        const result = await sb.rpc(Object.prototype.hasOwnProperty.call(pendingSave, "p_tax_paid") ? "pantry_finish_trip_v2" : "pantry_finish_trip", pendingSave);
         if (result.error) {
             // A database error response confirms the transaction did not commit.
             if (/^(P0001|22|23|42|PGRST)/.test(result.error.code || "")) {
@@ -300,6 +467,7 @@
         lockReview(false);
         get("checkoutDialog").close();
         await loadLists(checkoutListId);
+        await loadPriceMemory();
         showMessage("status", "Trip saved. Checked items were removed from the list.");
     }
     get("checkoutForm").addEventListener("submit", event => {
@@ -308,7 +476,7 @@
             if (pendingSave) { await submitPending(); return; }
             if (typeof sb.rpc !== "function") throw new Error("Checkout requires a modern browser with Supabase support.");
             const review = collectReview();
-            if (review.some(item => !item.name || !Number.isFinite(item.quantity) || item.quantity <= 0)) throw new Error("Enter a name and valid quantity for each item.");
+            if (review.some(item => !item.name || !Number.isFinite(item.quantity) || item.quantity <= 0 || !Number.isInteger(item.package_count) || item.package_count < 1 || !Number.isInteger(item.deposit_containers) || item.deposit_containers < 0 || (!!item.size_value !== !!item.size_unit) || (item.deposit_containers > 0 && !Number.isInteger(item.quantity)))) throw new Error("Check each item's quantity, package counts and size. Deposit-bearing quantities must be whole numbers.");
             const file = receiptFile();
             if (file && !uploadedPath) {
                 const extension = {"image/jpeg":"jpg", "image/png":"png", "image/webp":"webp"}[file.type];
@@ -323,7 +491,8 @@
             }
             const payload = {
                 p_trip_id: checkoutId, p_list_id: checkoutListId, p_item_ids: checkoutIds,
-                p_total: get("tripTotal").value || null, p_receipt_path: uploadedPath, p_items: review
+                p_total: get("tripTotal").value || null, p_receipt_path: uploadedPath, p_items: review,
+                p_tax_paid: get("tripTax").value || null, p_deposit_paid: get("tripDeposit").value || null
             };
             // Persist the immutable request before sending, so a lost response can be retried safely.
             sessionStorage.setItem(pendingKey(), JSON.stringify(payload));
@@ -345,6 +514,8 @@
             const ul = $("ul");
             tripItems.filter(item => item.trip_id === trip.id).forEach(item => ul.append($("li", "", `${item.name} · ${item.quantity}${item.unit ? " " + item.unit : ""}${item.line_total === null ? "" : ` · $${Number(item.line_total).toFixed(2)}`}`)));
             details.append(ul);
+            if (trip.tax_paid !== null && trip.tax_paid !== undefined) details.append($("p", "muted", `Tax paid: ${money(trip.tax_paid)}`));
+            if (trip.deposit_paid !== null && trip.deposit_paid !== undefined) details.append($("p", "muted", `Deposits paid: ${money(trip.deposit_paid)}`));
             if (trip.receipt_path) {
                 const button = $("button", "secondary", "Open receipt");
                 button.type = "button";
@@ -367,6 +538,7 @@
         user = result.data?.user;
         if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; return; }
         await loadLists();
+        await loadPriceMemory();
         const saved = sessionStorage.getItem(pendingKey());
         if (saved) {
             pendingSave = JSON.parse(saved);

@@ -22,6 +22,12 @@
         <div class="input-line"><input id="newListName" maxlength="120" placeholder="List name" required><button class="primary" type="submit">Add</button></div>
         <p id="drawerStatus" role="status"></p>
     </form>
+    <form id="postalForm" class="new-list">
+        <label for="postalCode">Flipp postal code (optional)</label>
+        <div class="input-line"><input id="postalCode" maxlength="7" placeholder="A1A 1A1" autocomplete="postal-code"><button class="secondary" type="submit">Save</button></div>
+        <p class="hint">Stored on this device and sent to Flipp when you search.</p>
+        <p id="postalStatus" role="status"></p>
+    </form>
     <a class="dashboard-link" href="index.html">← Back to dashboard</a>
 </dialog>
 
@@ -39,10 +45,13 @@
         </div>
         <form id="addItemForm" class="add-item">
             <label class="sr-only" for="itemName">Item name</label>
-            <input id="itemName" maxlength="200" placeholder="Add an item, e.g. milk" autocomplete="off" required>
+            <input id="itemName" maxlength="200" placeholder="Add an item, e.g. milk" autocomplete="off" list="rememberedItems" required>
+            <datalist id="rememberedItems"></datalist>
             <button class="primary" type="submit">Add <span aria-hidden="true">＋</span></button>
         </form>
-        <p class="hint">Press Enter to add another. Tap a circle as you shop.</p>
+        <p id="priceHint" class="hint">Press Enter to add another. Use Edit for quantity, size and pricing.</p>
+        <button id="openItemDetails" class="secondary" type="button">Add with details</button>
+        <section class="estimate" aria-labelledby="estimateTitle"><h2 id="estimateTitle">Estimated total <strong id="estimateTotal">$0.00</strong></h2><p id="estimateBreakdown"></p><p id="estimateWarning" class="hint"></p></section>
         <section class="items-section"><h2>Need <span id="needCount"></span></h2><div id="neededItems" class="items"></div></section>
         <section class="items-section"><h2>In your cart <span id="checkedCount"></span></h2><div id="checkedItems" class="items"></div></section>
         <div class="checkout-bar"><p id="checkoutHint" class="muted"></p><button id="checkoutButton" class="primary" type="button">Review &amp; finish</button></div>
@@ -54,9 +63,18 @@
     <form id="editForm" class="dialog-body">
         <div class="dialog-heading"><h2 id="editHeading">Edit item</h2><button class="icon-button close-edit" type="button" aria-label="Close">×</button></div>
         <label>Name <input id="editName" maxlength="200" required></label>
-        <div class="two-columns"><label>Quantity <input id="editQuantity" type="number" min="0.01" step="any" required></label><label>Unit <input id="editUnit" maxlength="40" placeholder="e.g. bag"></label></div>
+        <div class="two-columns"><label>Quantity <input id="editQuantity" type="number" min="0.01" step="any" required></label><label>Unit <input id="editUnit" maxlength="40" placeholder="e.g. kg or each"></label></div>
+        <div class="two-columns">
+            <label>Package <select id="editPackage"><option value="each">Each</option><option value="case">Case</option><option value="carton">Carton</option><option value="pack">Pack</option><option value="can">Can</option><option value="bottle">Bottle</option><option value="box">Box</option><option value="bag">Bag</option><option value="other">Other</option></select></label>
+            <label>Items per package <input id="editPackCount" type="number" min="1" max="10000" step="1" required></label>
+        </div>
+        <div class="two-columns"><label>Size per item <input id="editSize" type="number" min="0.001" step="any" placeholder="Optional"></label><label>Size unit <select id="editSizeUnit"><option value="">None</option><option>mL</option><option>L</option><option>g</option><option>kg</option><option>oz</option><option>lb</option></select></label></div>
+        <div class="two-columns"><label>Estimated price per quantity unit ($) <input id="editPrice" type="number" min="0" max="9999999999.99" step="0.01" placeholder="e.g. per case or kg"></label>
+            <label>Tax estimate (BC) <select id="editTax"><option value="unknown">Unknown / review</option><option value="exempt">Exempt</option><option value="gst">GST 5%</option><option value="gst_pst">GST + PST 12%</option><option value="gst_liquor">GST + liquor PST 15%</option></select></label></div>
+        <label>Deposit containers per package <input id="editDeposit" type="number" min="0" max="10000" step="1" required></label>
+        <p class="hint">BC estimate: 10¢ per container. Check the package, receipt and tax class; recycling fees may be extra.</p>
         <p id="editStatus" role="status"></p>
-        <button class="primary" type="submit">Save changes</button>
+        <button id="saveItemDetails" class="primary" type="submit">Save changes</button>
     </form>
 </dialog>
 
@@ -66,7 +84,9 @@
         <p class="muted">Review what you bought. Only checked items are removed from your list after the trip is saved.</p>
         <div id="reviewItems" class="review-items"></div>
         <button id="addExtra" class="secondary" type="button">＋ Add receipt item</button>
-        <label>Total paid <input id="tripTotal" type="number" min="0" max="9999999999.99" step="0.01" placeholder="Optional"></label>
+        <div class="two-columns"><label>Tax paid ($) <input id="tripTax" type="number" min="0" max="9999999999.99" step="0.01" placeholder="Optional"></label><label>Deposits paid ($) <input id="tripDeposit" type="number" min="0" max="9999999999.99" step="0.01" placeholder="Optional"></label></div>
+        <label>Total paid ($) <input id="tripTotal" type="number" min="0" max="9999999999.99" step="0.01" placeholder="Optional"></label>
+        <p class="hint">Tax and deposit totals are recorded as shown on the receipt. Set each item's tax class below to improve future estimates; a total alone cannot identify individual taxable items.</p>
         <label>Receipt photo <input id="receiptFile" type="file" accept="image/jpeg,image/png,image/webp"></label>
         <p class="hint">Optional. Saved privately with your trip (JPEG, PNG or WebP; up to 10 MB).</p>
         <button id="scanReceipt" class="secondary" type="button">Read receipt text</button>
@@ -85,6 +105,7 @@
 </dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="seshat-core.js"></script>
+<script src="pantry-pricing.js"></script>
 <script src="pantry.js"></script>
 </body>
 </html>

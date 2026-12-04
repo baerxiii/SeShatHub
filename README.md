@@ -5,9 +5,10 @@ The terminal hub for the SeShat Suite of apps.
 
 Pantry uses the Hub's Supabase account. In the SQL Editor, run
 `supabase/migrations/20261204000000_pantry_tables.sql` once, followed by
-`supabase/migrations/20261204010000_pantry_checkout.sql`. If you already ran
-the Pantry table SQL supplied in chat, skip the first file. The checkout
-function is required before trips can be saved.
+`supabase/migrations/20261204010000_pantry_checkout.sql`, then
+`supabase/migrations/20261205000000_pantry_pricing.sql`. If you already ran
+the Pantry table and checkout SQL supplied in chat, only run the pricing
+migration. The checkout functions are required before trips can be saved.
 
 Sign in on the Hub, create a list, add items, and check off what you buy.
 Review the checked items before saving a trip; saving removes only those
@@ -15,6 +16,26 @@ items from the list in the same database transaction. An interrupted save can
 be retried safely from the same browser tab. Receipt photos are optional and
 stored in the private `pantry-receipts` bucket. Trip history opens a
 short-lived link to the photo.
+
+Enter quantities, packaging, sizes, estimated price per quantity unit (such as
+per case or kilogram), tax class and
+deposit containers in **Add with details** or **Edit**. Estimates use BC's 5%
+GST, 7% regular PST or 10% liquor PST, and a 10-cent refundable deposit per
+container. They exclude unknown prices and unknown taxes, and do not include
+recycling fees. Soda and sparkling-water names suggest tax or deposits only
+when identifiable; users must verify and correct them. Review receipt line
+prices, item tax classes, and package details at checkout; the last reviewed
+price and tax for a matching name are suggested on future lists. The matching
+name can refer to a different size or product, so verify suggestions. Actual
+receipt tax and deposits are stored separately and are not automatically
+apportioned to items.
+References: [BC grocery and drug store PST guidance](https://www.gov.bc.ca/assets/gov/taxes/sales-taxes/publications/pst-206-grocery-drug-stores.pdf),
+[CRA basic groceries](https://www.canada.ca/en/revenue-agency/services/forms-publications/publications/4-3/basic-groceries.html),
+and [BC beverage deposits](https://www2.gov.bc.ca/gov/content/environment/waste-management/recycling/recycling-system-regulations/advancing-recycling-in-bc).
+
+Each item links to its Flipp search. An optional Canadian postal code is
+stored on that device and included in the Flipp link. This opens Flipp rather
+than fetching deals into Pantry; no partner API access is configured.
 
 Receipt OCR is optional and uses Tesseract.js locally in the browser, not
 Gemini. The browser downloads the OCR library and English language data on
