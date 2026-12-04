@@ -8,13 +8,23 @@ async function run() {
     const pricing = await (await fetch("../pantry-pricing.js")).text();
     const setup = function () {
         window.confirm = () => true;
+        localStorage.removeItem("pantry_region_user");
+        sessionStorage.removeItem("seshat_pantry_pending_trip_user");
+        window.locationRequests = [];
+        Object.defineProperty(navigator, "geolocation", {value:{
+            getCurrentPosition:success => success({coords:{latitude:49.88234,longitude:-119.47821}})
+        }});
+        window.fetch = async url => {
+            window.locationRequests.push(String(url));
+            return {ok:true,json:async () => ({address:{country_code:"ca","ISO3166-2-lvl4":"CA-BC"}})};
+        };
         window.rows = {
             pantry_lists: [{id:"list-1", user_id:"user", name:"Weekly"}],
             pantry_items: [
                 {id:"item-1", user_id:"user", list_id:"list-1", name:"Milk", quantity:1, unit:"", checked:false},
                 {id:"item-2", user_id:"user", list_id:"list-1", name:"Bread", quantity:1, unit:"", checked:false}
             ],
-            pantry_trips: [], pantry_trip_items: [], pantry_price_memory: []
+            pantry_trips: [], pantry_trip_items: [], pantry_price_memory: [], pantry_deposit_overrides: []
         };
         window.objects = {};
         window.calls = [];
@@ -29,6 +39,7 @@ async function run() {
                 const query = {
                     select:() => query,
                     insert:v => {op = "insert"; value = v; return query;},
+                    upsert:v => {op = "upsert"; value = v; return query;},
                     update:v => {op = "update"; value = v; return query;},
                     delete:() => {op = "delete"; return query;},
                     eq:(key,v) => {filters.push([key,v]); return query;},
@@ -37,6 +48,10 @@ async function run() {
                         const rows = window.rows[table];
                         const matches = rows.filter(row => filters.every(([key,v]) => row[key] === v));
                         if (op === "insert") rows.push({id:crypto.randomUUID(),quantity:1,unit:"",checked:false,...value});
+                        if (op === "upsert") {
+                            const prior = rows.find(row => row.user_id === value.user_id && row.region === value.region && row.name_key === value.name_key);
+                            if (prior) Object.assign(prior,value); else rows.push({...value});
+                        }
                         if (op === "update") matches.forEach(row => Object.assign(row,value));
                         if (op === "delete") window.rows[table] = rows.filter(row => !matches.includes(row));
                         return Promise.resolve({data:matches.map(row => ({...row})),error:null}).then(resolve,reject);
@@ -80,6 +95,19 @@ async function run() {
     await new Promise(resolve => frame.onload = resolve);
     const win = frame.contentWindow, doc = frame.contentDocument, get = id => doc.getElementById(id);
     await wait(() => get("neededItems").querySelectorAll(".item").length === 2,"items loaded");
+    check(win.locationRequests.length === 0,"location is not requested automatically");
+    get("detectRegion").click();
+    await wait(() => get("regionSelect").value === "BC","location detection");
+    check(win.locationRequests[0].includes("lat=49.9") && win.locationRequests[0].includes("lon=-119.5"),"only rounded coordinates sent");
+    win.navigator.geolocation.getCurrentPosition = (success, failure) => failure({code:1});
+    get("detectRegion").click();
+    await wait(() => get("regionStatus").textContent.includes("permission denied"),"location denial explained");
+    check(get("regionSelect").value === "BC","location failure preserves the selected region");
+    get("regionSelect").value = "ON";
+    get("regionSelect").dispatchEvent(new win.Event("change"));
+    check(win.localStorage.getItem("pantry_region_user") === "ON","manual override is saved");
+    get("regionSelect").value = "BC";
+    get("regionSelect").dispatchEvent(new win.Event("change"));
     check(get("checkoutButton").disabled,"cannot checkout without checked items");
     get("itemName").value = "Eggs";
     get("addItemForm").requestSubmit();
@@ -141,13 +169,21 @@ async function run() {
     get("editPackCount").dispatchEvent(new win.Event("input"));
     check(get("editDeposit").value === "12","deposit suggested from case size");
     get("editPrice").value = "8";
+    get("editDepositOverride").value = "0.15";
     get("editSize").value = "355";
     get("editSizeUnit").value = "mL";
     get("editForm").requestSubmit();
     await wait(() => win.rows.pantry_items.some(item => item.name === "Pepsi"),"add item with details");
     const pop = win.rows.pantry_items.find(item => item.name === "Pepsi");
     check(pop.deposit_containers === 12 && pop.tax_class === "gst_pst" && pop.size_value === "355","package details saved");
-    check(get("estimateBreakdown").textContent.includes("$2.40"),"deposits included in estimate");
+    check(get("estimateBreakdown").textContent.includes("$3.60"),"custom deposit included in estimate");
+    check(win.rows.pantry_deposit_overrides.some(row => row.region === "BC" && row.name_key === "pepsi" && row.rate === 0.15),"deposit override synced");
+    get("regionSelect").value = "ON";
+    get("regionSelect").dispatchEvent(new win.Event("change"));
+    check(get("estimateBreakdown").textContent.includes("deposits $0.00"),"BC override is not applied in Ontario");
+    get("regionSelect").value = "BC";
+    get("regionSelect").dispatchEvent(new win.Event("change"));
+    check(get("estimateBreakdown").textContent.includes("$3.60"),"BC override restored when switching back");
     check(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth,"narrow screen has no horizontal page overflow");
     document.getElementById("result").textContent = "Pantry tests passed.";
 }

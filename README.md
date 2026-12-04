@@ -6,9 +6,10 @@ The terminal hub for the SeShat Suite of apps.
 Pantry uses the Hub's Supabase account. In the SQL Editor, run
 `supabase/migrations/20261204000000_pantry_tables.sql` once, followed by
 `supabase/migrations/20261204010000_pantry_checkout.sql`, then
-`supabase/migrations/20261205000000_pantry_pricing.sql`. If you already ran
-the Pantry table and checkout SQL supplied in chat, only run the pricing
-migration. The checkout functions are required before trips can be saved.
+`supabase/migrations/20261205000000_pantry_pricing.sql`, and
+`supabase/migrations/20261205010000_pantry_deposit_overrides.sql`. If you
+already ran the earlier Pantry migrations, only run the last file. The
+checkout functions are required before trips can be saved.
 
 Sign in on the Hub, create a list, add items, and check off what you buy.
 Review the checked items before saving a trip; saving removes only those
@@ -18,20 +19,38 @@ stored in the private `pantry-receipts` bucket. Trip history opens a
 short-lived link to the photo.
 
 Enter quantities, packaging, sizes, estimated price per quantity unit (such as
-per case or kilogram), tax class and
-deposit containers in **Add with details** or **Edit**. Estimates use BC's 5%
-GST, 7% regular PST or 10% liquor PST, and a 10-cent refundable deposit per
-container. They exclude unknown prices and unknown taxes, and do not include
-recycling fees. Soda and sparkling-water names suggest tax or deposits only
-when identifiable; users must verify and correct them. Review receipt line
+per case or kilogram), tax class and deposit containers in **Add with details**
+or **Edit**. Choose a Canadian province or territory in the list drawer.
+The choice is stored per account on this browser, so each device can use the
+region where it is shopping. Alternatively, explicitly request location:
+the browser asks permission and sends coordinates rounded to 0.1 degree to
+OpenStreetMap Nominatim to identify the region. Verify the result, particularly
+near borders. Pantry never automatically requests or stores coordinates.
+
+Estimates use the selected region's standard GST/HST/PST/QST rates. Item tax
+classes can differ by province and must be reviewed when switching regions.
+GST-only in an HST province and liquor tax outside BC are treated as unknown,
+not zero. Deposit rules vary by drink, container material and size; only
+identifiable cases are estimated automatically. Unknown deposits and taxes
+are excluded and flagged, and recycling and handling fees are not included.
+Users can enter a per-container deposit override; overrides are saved per item
+name and region in Supabase and sync across devices. Review receipt line
 prices, item tax classes, and package details at checkout; the last reviewed
 price and tax for a matching name are suggested on future lists. The matching
 name can refer to a different size or product, so verify suggestions. Actual
 receipt tax and deposits are stored separately and are not automatically
 apportioned to items.
-References: [BC grocery and drug store PST guidance](https://www.gov.bc.ca/assets/gov/taxes/sales-taxes/publications/pst-206-grocery-drug-stores.pdf),
+References: [CRA provincial rates](https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/gst-hst-businesses/charge-collect-which-rate/calculator.html),
 [CRA basic groceries](https://www.canada.ca/en/revenue-agency/services/forms-publications/publications/4-3/basic-groceries.html),
-and [BC beverage deposits](https://www2.gov.bc.ca/gov/content/environment/waste-management/recycling/recycling-system-regulations/advancing-recycling-in-bc).
+[BC beverage deposits](https://www2.gov.bc.ca/gov/content/environment/waste-management/recycling/recycling-system-regulations/advancing-recycling-in-bc),
+[Alberta deposits](https://www.albertadepot.ca/frequently-asked-questions),
+[Saskatchewan deposits](https://sarcan.ca/wp-content/uploads/2025/10/Accepted_Items__Deposit_Amounts.pdf),
+[Nova Scotia deposits](https://divertns.ca/faq/why-am-i-charged-deposit-when-i-buy-bottled-drinks),
+[New Brunswick deposits](https://encorpatl.ca/rc-operators/rc-nb/),
+[PEI deposits](https://www.princeedwardisland.ca/en/information/land-and-environment/beverage-container-refunds-program-changes),
+[Ontario alcohol deposits](https://www.thebeerstore.ca/return-empties/bag-it-back-odrp),
+[Quebec deposits](https://consignaction.ca/en/deposit-refund-system-modernization/),
+and [Newfoundland and Labrador deposits](https://mmsb.nl.ca/programs/used-beverage-containers/).
 
 Each item links to its Flipp search. An optional Canadian postal code is
 stored on that device and included in the Flipp link. This opens Flipp rather

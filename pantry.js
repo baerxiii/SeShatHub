@@ -16,7 +16,7 @@
         if (text !== undefined) el.textContent = text;
         return el;
     };
-    let user, lists = [], items = [], priceMemory = [], activeId = null, editingId = null, busy = false, depositOverride = false;
+    let user, lists = [], items = [], priceMemory = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false;
     let checkoutId = null, checkoutListId = null, checkoutIds = [], uploadedPath = null, pendingSave = null;
     const pendingKey = () => "seshat_pantry_pending_trip_" + user.id;
 
@@ -89,14 +89,68 @@
         };
     }
     const money = value => "$" + Number(value).toFixed(2);
+    function overridesForRegion() {
+        return Object.fromEntries(depositRates.filter(row => row.region === region).map(row => [row.name_key, row.rate]));
+    }
+    async function loadDepositRates() {
+        depositRates = assertResult(await sb.from("pantry_deposit_overrides").select("*").eq("user_id", user.id)) || [];
+    }
+    function applyRegion(code) {
+        region = window.pantryPricing.regions[code] ? code : "";
+        get("regionSelect").value = region;
+        if (user) localStorage.setItem("pantry_region_" + user.id, region);
+        renderItems();
+        showMessage("regionStatus", region
+            ? `Using ${window.pantryPricing.regions[region].name}. Verify each item's tax class and deposits.`
+            : "Select a region to estimate taxes and deposits.");
+    }
+    Object.entries(window.pantryPricing.regions).forEach(([code, details]) => {
+        const option = $("option", "", details.name);
+        option.value = code;
+        get("regionSelect").append(option);
+    });
+    get("regionSelect").addEventListener("change", () => applyRegion(get("regionSelect").value));
+    get("detectRegion").addEventListener("click", () => run(async () => {
+        if (!navigator.geolocation) throw new Error("Location is unavailable. Choose your region manually.");
+        get("detectRegion").disabled = true;
+        showMessage("regionStatus", "Requesting location permission…");
+        try {
+            const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, {
+                enableHighAccuracy:false, timeout:10000, maximumAge:0
+            }));
+            const url = new URL("https://nominatim.openstreetmap.org/reverse");
+            url.searchParams.set("format", "jsonv2");
+            url.searchParams.set("addressdetails", "1");
+            url.searchParams.set("zoom", "5");
+            url.searchParams.set("lat", position.coords.latitude.toFixed(1));
+            url.searchParams.set("lon", position.coords.longitude.toFixed(1));
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 12000);
+            let response;
+            try { response = await fetch(url, {signal:controller.signal, headers:{Accept:"application/json"}}); }
+            finally { clearTimeout(timeout); }
+            if (!response.ok) throw new Error("Location lookup failed. Choose your region manually.");
+            const data = await response.json();
+            const detected = window.pantryPricing.regionFromAddress(data.address);
+            if (!detected) throw new Error("Could not identify a Canadian region. Choose it manually.");
+            applyRegion(detected);
+            showMessage("regionStatus", `Detected ${window.pantryPricing.regions[detected].name}. Please verify the selection.`);
+        } catch (error) {
+            if (error.code === 1) throw new Error("Location permission denied. Choose your region manually.");
+            if (error.name === "AbortError" || error.code === 3) throw new Error("Location lookup timed out. Choose your region manually.");
+            if (error instanceof TypeError) throw new Error("Location service unavailable. Choose your region manually.");
+            throw error;
+        } finally { get("detectRegion").disabled = false; }
+    }, "regionStatus"));
     function renderEstimate() {
-        const estimate = window.pantryPricing.estimate(items);
+        const estimate = window.pantryPricing.estimate(items, region, overridesForRegion());
         get("estimateTotal").textContent = money(estimate.total);
         get("estimateBreakdown").textContent = `Items ${money(estimate.subtotal)} · estimated tax ${money(estimate.tax)} · deposits ${money(estimate.deposits)}`;
         const notes = [];
         if (estimate.missingPrices) notes.push(`${estimate.missingPrices} item(s) have no price`);
         if (estimate.unknownTax) notes.push(`${estimate.unknownTax} priced item(s) have unknown tax`);
-        notes.push("BC estimates only; check tax, deposits and any recycling fees on your receipt");
+        if (estimate.unknownDeposits) notes.push(`${estimate.unknownDeposits} item(s) have unknown deposits`);
+        notes.push(region ? `${window.pantryPricing.regions[region].name} estimate; check tax classes, deposits and recycling fees` : "Select a region to estimate taxes and deposits");
         get("estimateWarning").textContent = notes.join(" · ") + ".";
     }
     function openItemDialog(item) {
@@ -113,6 +167,8 @@
         get("editPrice").value = item.estimated_unit_price ?? "";
         get("editTax").value = item.tax_class || "unknown";
         get("editDeposit").value = item.deposit_containers ?? 0;
+        const existingRate = overridesForRegion()[String(item.name || "").trim().toLowerCase()];
+        get("editDepositOverride").value = existingRate ?? "";
         depositOverride = false;
         showMessage("editStatus", "");
         get("editDialog").showModal();
@@ -164,7 +220,13 @@
             const pack = item.package_count > 1 ? ` · ${item.package_count} per ${item.package_type}` : item.package_type && item.package_type !== "each" ? ` · ${item.package_type}` : "";
             const price = item.estimated_unit_price !== null && item.estimated_unit_price !== undefined ? ` · est. ${money(Number(item.quantity) * Number(item.estimated_unit_price))}` : " · price unknown";
             const comparison = window.pantryPricing.unitCost(item);
-            name.append($("small", "", `${item.quantity} ${item.unit || ""}${pack}${size}${price}${comparison ? " · " + comparison : ""}`.trim()));
+            let deposit = "";
+            if (Number(item.deposit_containers) > 0) {
+                const key = String(item.name || "").trim().toLowerCase();
+                const rate = window.pantryPricing.depositRate(region, item, overridesForRegion()[key]);
+                deposit = rate === null ? " · deposit unknown" : ` · deposit ${money(rate * Number(item.deposit_containers) * Number(item.quantity))}`;
+            }
+            name.append($("small", "", `${item.quantity} ${item.unit || ""}${pack}${size}${price}${comparison ? " · " + comparison : ""}${deposit}`.trim()));
             const edit = $("button", "quiet-button", "Edit");
             edit.type = "button";
             edit.setAttribute("aria-label", "Edit " + item.name);
@@ -230,6 +292,21 @@
             if (depositContainers > 0 && !Number.isInteger(quantity)) throw new Error("Use a whole quantity for deposit-bearing packages.");
             const size = get("editSize").value, sizeUnit = get("editSizeUnit").value;
             if (!!size !== !!sizeUnit) throw new Error("Enter both a size and its unit, or leave both blank.");
+            const rate = get("editDepositOverride").value;
+            if (rate !== "" && !region) throw new Error("Choose a region before saving a deposit override.");
+            const nameKey = name.toLowerCase(), existingRate = overridesForRegion()[nameKey];
+            let rateChanged = false;
+            if (region && rate !== "") {
+                assertResult(await sb.from("pantry_deposit_overrides").upsert({user_id:user.id, region, name_key:nameKey, rate:Number(rate)}, {onConflict:"user_id,region,name_key"}));
+                rateChanged = true;
+            } else if (region && existingRate !== undefined) {
+                assertResult(await sb.from("pantry_deposit_overrides").delete().eq("user_id", user.id).eq("region", region).eq("name_key", nameKey));
+                rateChanged = true;
+            }
+            if (rateChanged) {
+                try { await loadDepositRates(); }
+                catch (error) { throw new Error("Deposit override was saved, but could not be refreshed; item changes were not saved: " + error.message); }
+            }
             const values = {
                 name, quantity, unit: get("editUnit").value.trim(),
                 package_type: get("editPackage").value, package_count: packageCount,
@@ -237,11 +314,16 @@
                 estimated_unit_price: get("editPrice").value || null,
                 tax_class: get("editTax").value, deposit_containers: depositContainers
             };
-            if (editingId) {
-                assertResult(await sb.from("pantry_items").update(values).eq("user_id", user.id).eq("id", editingId));
-            } else {
-                assertResult(await sb.from("pantry_items").insert({...values, user_id:user.id, list_id:activeId}));
-                get("itemName").value = "";
+            try {
+                if (editingId) {
+                    assertResult(await sb.from("pantry_items").update(values).eq("user_id", user.id).eq("id", editingId));
+                } else {
+                    assertResult(await sb.from("pantry_items").insert({...values, user_id:user.id, list_id:activeId}));
+                    get("itemName").value = "";
+                }
+            } catch (error) {
+                if (rateChanged) throw new Error("Deposit override saved, but item changes failed: " + error.message);
+                throw error;
             }
             get("editDialog").close();
             await loadItems();
@@ -336,7 +418,7 @@
         addNumber("Items per package", "package_count", defaults.package_count || 1, "1", "1");
         addNumber("Size per item", "size_value", defaults.size_value, "0.001", "any");
         addSelect("Size unit", "size_unit", [["","None"],["mL","mL"],["L","L"],["g","g"],["kg","kg"],["oz","oz"],["lb","lb"]], defaults.size_unit || "");
-        addSelect("Tax class", "tax_class", [["unknown","Unknown"],["exempt","Exempt"],["gst","GST 5%"],["gst_pst","GST + PST 12%"],["gst_liquor","GST + liquor PST 15%"]], defaults.tax_class || "unknown");
+        addSelect("Tax class", "tax_class", [["unknown","Unknown"],["exempt","Exempt"],["gst","GST only (verify for HST)"],["gst_pst","Standard taxable"],["gst_liquor","Liquor (verify)"]], defaults.tax_class || "unknown");
         addNumber("Deposit containers per package", "deposit_containers", defaults.deposit_containers ?? 0, "0", "1");
         details.append(grid);
         row.append(top, fields, details); get("reviewItems").append(row);
@@ -537,6 +619,10 @@
         if (result.error && result.error.name !== "AuthSessionMissingError") throw new Error(result.error.message);
         user = result.data?.user;
         if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; return; }
+        region = localStorage.getItem("pantry_region_" + user.id) || "";
+        get("regionSelect").value = window.pantryPricing.regions[region] ? region : "";
+        if (!get("regionSelect").value) region = "";
+        await loadDepositRates();
         await loadLists();
         await loadPriceMemory();
         const saved = sessionStorage.getItem(pendingKey());
