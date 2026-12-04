@@ -17,14 +17,6 @@
     <div class="drawer-header"><h2 id="drawerHeading">Your lists</h2><button id="closeDrawer" class="icon-button" type="button" aria-label="Close lists">×</button></div>
     <p class="muted">Pick a list and keep moving.</p>
     <nav id="listNavigation" aria-label="Shopping lists"></nav>
-    <section class="new-list" aria-labelledby="regionHeading">
-        <h3 id="regionHeading">Shopping region</h3>
-        <label for="regionSelect">Province or territory</label>
-        <select id="regionSelect"><option value="">Choose a region</option></select>
-        <button id="detectRegion" class="secondary" type="button">Detect my region</button>
-        <p class="hint">Detection asks for location permission and sends an approximate location to OpenStreetMap. Region selection stays on this device.</p>
-        <p id="regionStatus" role="status"></p>
-    </section>
     <form id="newListForm" class="new-list">
         <label for="newListName">Create a list</label>
         <div class="input-line"><input id="newListName" maxlength="120" placeholder="List name" required><button class="primary" type="submit">Add</button></div>
@@ -45,6 +37,18 @@
         <h1>Make room for easier shopping.</h1>
         <p>Sign in on SeShatHub to keep your lists and shopping history together on your devices.</p>
         <a class="primary link-button" href="index.html">Go to sign in</a>
+    </section>
+    <section id="regionSettings" class="region-settings" aria-labelledby="regionHeading" hidden>
+        <h2 id="regionHeading">Shopping region</h2>
+        <p class="hint">Choose a province or territory for tax and deposit estimates, or use your location.</p>
+        <div class="region-controls">
+            <label for="regionSelect">Province or territory
+                <select id="regionSelect"><option value="">Choose a region</option></select>
+            </label>
+            <button id="detectRegion" class="secondary" type="button">Use my location</button>
+        </div>
+        <p class="hint">Using location asks for browser permission and sends an approximate location to OpenStreetMap. Your region stays on this device.</p>
+        <p id="regionStatus" role="status" aria-live="polite"></p>
     </section>
     <section id="listView" hidden>
         <div class="list-heading">
@@ -80,6 +84,7 @@
         <div class="two-columns"><label>Estimated price per quantity unit ($) <input id="editPrice" type="number" min="0" max="9999999999.99" step="0.01" placeholder="e.g. per case or kg"></label>
             <label>Tax class <select id="editTax"><option value="unknown">Unknown / review</option><option value="exempt">Exempt</option><option value="gst">GST only (verify for HST)</option><option value="gst_pst">Standard taxable</option><option value="gst_liquor">Liquor (verify)</option></select></label></div>
         <label>Deposit containers per package <input id="editDeposit" type="number" min="0" max="10000" step="1" required></label>
+        <p class="hint">For drinks, enter the number of deposit-bearing cans or bottles in each package. A zero count adds no deposit.</p>
         <label>Deposit override per container ($) <input id="editDepositOverride" type="number" min="0" max="100" step="0.01" placeholder="Use regional estimate"></label>
         <p class="hint">Leave the override blank to use the regional estimate; enter 0 for no deposit. Overrides are saved by item name and region and sync across devices. Recycling fees may be extra.</p>
         <p id="editStatus" role="status"></p>

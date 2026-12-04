@@ -20,12 +20,14 @@ short-lived link to the photo.
 
 Enter quantities, packaging, sizes, estimated price per quantity unit (such as
 per case or kilogram), tax class and deposit containers in **Add with details**
-or **Edit**. Choose a Canadian province or territory in the list drawer.
+or **Edit**. Choose a Canadian province or territory in **Shopping region**.
 The choice is stored per account on this browser, so each device can use the
-region where it is shopping. Alternatively, explicitly request location:
+region where it is shopping. Alternatively, click **Use my location**:
 the browser asks permission and sends coordinates rounded to 0.1 degree to
 OpenStreetMap Nominatim to identify the region. Verify the result, particularly
-near borders. Pantry never automatically requests or stores coordinates.
+near borders. If permission is blocked, allow location in the browser's site
+settings or select a region manually. Pantry never automatically requests or
+stores coordinates.
 
 Estimates use the selected region's standard GST/HST/PST/QST rates. Item tax
 classes can differ by province and must be reviewed when switching regions.
@@ -33,6 +35,8 @@ GST-only in an HST province and liquor tax outside BC are treated as unknown,
 not zero. Deposit rules vary by drink, container material and size; only
 identifiable cases are estimated automatically. Unknown deposits and taxes
 are excluded and flagged, and recycling and handling fees are not included.
+For a beverage with no detected container count, use **Edit** to enter the
+number of deposit-bearing cans or bottles per package.
 Users can enter a per-container deposit override; overrides are saved per item
 name and region in Supabase and sync across devices. Review receipt line
 prices, item tax classes, and package details at checkout; the last reviewed

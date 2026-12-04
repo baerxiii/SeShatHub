@@ -136,7 +136,7 @@
             applyRegion(detected);
             showMessage("regionStatus", `Detected ${window.pantryPricing.regions[detected].name}. Please verify the selection.`);
         } catch (error) {
-            if (error.code === 1) throw new Error("Location permission denied. Choose your region manually.");
+            if (error.code === 1) throw new Error("Location permission denied or blocked. Allow location in your browser's site settings, or choose your region manually.");
             if (error.name === "AbortError" || error.code === 3) throw new Error("Location lookup timed out. Choose your region manually.");
             if (error instanceof TypeError) throw new Error("Location service unavailable. Choose your region manually.");
             throw error;
@@ -150,6 +150,11 @@
         if (estimate.missingPrices) notes.push(`${estimate.missingPrices} item(s) have no price`);
         if (estimate.unknownTax) notes.push(`${estimate.unknownTax} priced item(s) have unknown tax`);
         if (estimate.unknownDeposits) notes.push(`${estimate.unknownDeposits} item(s) have unknown deposits`);
+        const missingContainers = items.filter(item =>
+            Number(item.deposit_containers || 0) === 0 &&
+            ["gst", "gst_pst"].includes(window.pantryPricing.defaults(item.name || "").tax_class)
+        ).length;
+        if (missingContainers) notes.push(`${missingContainers} beverage item(s) may need a container count; use Edit`);
         notes.push(region ? `${window.pantryPricing.regions[region].name} estimate; check tax classes, deposits and recycling fees` : "Select a region to estimate taxes and deposits");
         get("estimateWarning").textContent = notes.join(" · ") + ".";
     }
@@ -625,6 +630,7 @@
         await loadDepositRates();
         await loadLists();
         await loadPriceMemory();
+        get("regionSettings").hidden = false;
         const saved = sessionStorage.getItem(pendingKey());
         if (saved) {
             pendingSave = JSON.parse(saved);

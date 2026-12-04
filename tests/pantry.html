@@ -11,8 +11,9 @@ async function run() {
         localStorage.removeItem("pantry_region_user");
         sessionStorage.removeItem("seshat_pantry_pending_trip_user");
         window.locationRequests = [];
+        window.permissionRequests = 0;
         Object.defineProperty(navigator, "geolocation", {value:{
-            getCurrentPosition:success => success({coords:{latitude:49.88234,longitude:-119.47821}})
+            getCurrentPosition:success => { window.permissionRequests++; success({coords:{latitude:49.88234,longitude:-119.47821}}); }
         }});
         window.fetch = async url => {
             window.locationRequests.push(String(url));
@@ -95,9 +96,11 @@ async function run() {
     await new Promise(resolve => frame.onload = resolve);
     const win = frame.contentWindow, doc = frame.contentDocument, get = id => doc.getElementById(id);
     await wait(() => get("neededItems").querySelectorAll(".item").length === 2,"items loaded");
-    check(win.locationRequests.length === 0,"location is not requested automatically");
+    check(!get("regionSettings").hidden && !get("detectRegion").closest("dialog"),"region controls visible without opening a drawer");
+    check(win.permissionRequests === 0 && win.locationRequests.length === 0,"location is not requested automatically");
     get("detectRegion").click();
     await wait(() => get("regionSelect").value === "BC","location detection");
+    check(win.permissionRequests === 1,"location requested by the visible button");
     check(win.locationRequests[0].includes("lat=49.9") && win.locationRequests[0].includes("lon=-119.5"),"only rounded coordinates sent");
     win.navigator.geolocation.getCurrentPosition = (success, failure) => failure({code:1});
     get("detectRegion").click();
@@ -184,6 +187,10 @@ async function run() {
     get("regionSelect").value = "BC";
     get("regionSelect").dispatchEvent(new win.Event("change"));
     check(get("estimateBreakdown").textContent.includes("$3.60"),"BC override restored when switching back");
+    get("itemName").value = "cola";
+    get("addItemForm").requestSubmit();
+    await wait(() => win.rows.pantry_items.some(item => item.name === "cola"),"add beverage without container details");
+    check(get("estimateWarning").textContent.includes("may need a container count"),"missing beverage container count explained");
     check(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth,"narrow screen has no horizontal page overflow");
     document.getElementById("result").textContent = "Pantry tests passed.";
 }
