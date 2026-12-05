@@ -49,6 +49,9 @@ async function run() {
                     then:(resolve,reject) => {
                         const rows = window.rows[table];
                         const matches = rows.filter(row => filters.every(([key,v]) => row[key] === v));
+                        if (table === "pantry_stock" && op === "insert" && window.failStockInsert) {
+                            return Promise.resolve({data:null,error:{message:"Unable to save pantry item"}}).then(resolve,reject);
+                        }
                         if (op === "insert") rows.push({id:crypto.randomUUID(),quantity:1,unit:"",checked:false,...value});
                         if (op === "upsert") {
                             const prior = rows.find(row => row.user_id === value.user_id && row.region === value.region && row.name_key === value.name_key);
@@ -131,11 +134,23 @@ async function run() {
     }
     get("stockItems").querySelector('[aria-label="Use one Rice"]').click();
     await wait(() => win.rows.pantry_stock[0].quantity === 0,"use stock quantity");
+    check(!get("stockAddDialog").open,"add form starts closed");
+    get("openStockAdd").click();
+    check(get("stockAddDialog").open && doc.activeElement === get("stockName"),"add button opens dialog and focuses item");
+    get("closeStockAdd").click();
+    check(!get("stockAddDialog").open,"close button dismisses add dialog");
+    get("openStockAdd").click();
     get("stockName").value = "Oats";
-    get("stockQty").value = "2";
+    get("stockQty").value = "0.5";
     get("stockUnit").value = "bags";
+    win.failStockInsert = true;
     get("stockForm").requestSubmit();
-    await wait(() => win.rows.pantry_stock.length === 2,"add pantry item");
+    await wait(() => get("stockAddStatus").textContent.includes("Unable to save"),"save error displayed in dialog");
+    check(get("stockAddDialog").open && win.rows.pantry_stock.length === 1 && get("stockName").value === "Oats","failed save keeps dialog and entry");
+    win.failStockInsert = false;
+    get("stockForm").requestSubmit();
+    await wait(() => !get("stockAddDialog").open && get("stockStatus").textContent.includes("Added Oats"),"add pantry item closes dialog");
+    check(win.rows.pantry_stock.length === 2 && win.rows.pantry_stock[1].quantity === 0.5 && get("stockItems").textContent.includes("Oats"),"fractional pantry item saved and displayed");
     get("backToList").click();
     await wait(() => !get("listView").hidden,"return to shopping list (" + win.location.hash + ")");
     get("regionButton").click();

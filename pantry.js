@@ -231,16 +231,38 @@
         await loadItems();
         showMessage("stockStatus", `Added ${low.length} low item${low.length === 1 ? "" : "s"} to ${activeList().name}.`);
     }, "stockStatus"));
+    get("openStockAdd").addEventListener("click", () => {
+        showMessage("stockAddStatus", "");
+        get("stockAddDialog").showModal();
+        get("stockName").focus();
+    });
+    get("closeStockAdd").addEventListener("click", () => get("stockAddDialog").close());
+    get("stockAddDialog").addEventListener("cancel", event => {
+        if (get("saveStock").disabled) event.preventDefault();
+    });
     get("stockForm").addEventListener("submit", event => {
         event.preventDefault();
         run(async () => {
-            const name = get("stockName").value.trim(), quantity = Number(get("stockQty").value);
-            if (!name || !Number.isFinite(quantity) || quantity < 0) throw new Error("Enter an item name and a valid quantity.");
-            assertResult(await sb.from("pantry_stock").insert({user_id: user.id, name, quantity, unit: get("stockUnit").value.trim()}));
-            get("stockName").value = ""; get("stockQty").value = "1"; get("stockUnit").value = "";
-            await loadStock();
-            get("stockName").focus();
-        }, "stockStatus");
+            get("saveStock").disabled = true;
+            get("closeStockAdd").disabled = true;
+            try {
+                const name = get("stockName").value.trim(), quantity = Number(get("stockQty").value);
+                if (!name || !Number.isFinite(quantity) || quantity < 0) throw new Error("Enter an item name and a valid quantity.");
+                assertResult(await sb.from("pantry_stock").insert({user_id: user.id, name, quantity, unit: get("stockUnit").value.trim()}));
+                get("stockName").value = ""; get("stockQty").value = "1"; get("stockUnit").value = "";
+                get("stockAddDialog").close();
+                try {
+                    await loadStock();
+                    showMessage("stockStatus", `Added ${name} to your pantry.`);
+                } catch (error) {
+                    console.error("Pantry:", error);
+                    showMessage("stockStatus", `Added ${name}, but could not refresh your pantry. Please reload the page.`, true);
+                }
+            } finally {
+                get("saveStock").disabled = false;
+                get("closeStockAdd").disabled = false;
+            }
+        }, "stockAddStatus");
     });
     function findMemory(name) {
         return priceMemory.find(item => item.name_key === name.trim().toLowerCase());

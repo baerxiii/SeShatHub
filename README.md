@@ -18,10 +18,10 @@ be retried safely from the same browser tab. Receipt photos are optional and
 stored in the private `pantry-receipts` bucket. Trip history opens a
 short-lived link to the photo.
 
-Open **House pantry** for a dedicated inventory view: track what is on hand,
-enter decimal quantities (such as `0.5` for half a container), set low-stock
-levels, and add items that need restocking to your shopping list. Set a
-low-stock level greater than zero to enable the alert for an item.
+Open **House pantry** for a dedicated inventory view and use **Add to pantry**
+to log items at home. Enter decimal quantities (such as `0.5` for half a
+container), set low-stock levels, and add items that need restocking to your
+shopping list. Set a low-stock level greater than zero to enable the alert.
 
 Enter quantities, packaging, sizes, estimated price per quantity unit (such as
 per case or kilogram), tax class and deposit containers in **Add with details**
