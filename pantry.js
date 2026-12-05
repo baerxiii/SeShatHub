@@ -683,6 +683,46 @@
         }, "checkoutStatus");
     });
 
+    let recipes = [];
+    function ingredientLines(text) {
+        return String(text || "").split(/\r?\n/).map(line => line.replace(/^\s*(?:[-*•]|\[.?\])\s*/, "").trim()).filter(Boolean);
+    }
+    const haveAtHome = line => {
+        const lower = line.toLowerCase();
+        return stock.some(entry => Number(entry.quantity) > 0 && lower.includes(entry.name.trim().toLowerCase()));
+    };
+    function renderRecipe() {
+        const box = get("recipeIngredients");
+        box.replaceChildren();
+        const recipe = recipes.find(row => row.id === get("recipeSelect").value);
+        for (const line of ingredientLines(recipe?.ingredients)) {
+            const label = $("label", "recipe-line");
+            const box1 = $("input"); box1.type = "checkbox"; box1.value = line; box1.checked = !haveAtHome(line);
+            label.append(box1, document.createTextNode(" " + line));
+            if (!box1.checked) label.append($("small", "have-badge", "have at home"));
+            box.append(label);
+        }
+        if (!box.childElementCount) box.append($("p", "muted", "This recipe has no ingredients listed."));
+    }
+    get("closeRecipe").addEventListener("click", () => get("recipeDialog").close());
+    get("recipeSelect").addEventListener("change", renderRecipe);
+    get("openRecipe").addEventListener("click", () => run(async () => {
+        recipes = assertResult(await sb.from("seshat_hub_recipes").select("id,title,ingredients").eq("user_id", user.id).eq("recipe_type", "food").order("title")) || [];
+        get("recipeSelect").replaceChildren(...recipes.map(recipe => { const option = $("option", "", recipe.title); option.value = recipe.id; return option; }));
+        showMessage("recipeStatus", recipes.length ? "" : "No food recipes found. Add one on the recipes page first.");
+        renderRecipe();
+        get("recipeDialog").showModal();
+    }));
+    get("addRecipeItems").addEventListener("click", () => run(async () => {
+        const lines = [...get("recipeIngredients").querySelectorAll("input:checked")].map(input => input.value.slice(0, 200));
+        if (!lines.length) throw new Error("Select at least one ingredient.");
+        const existing = new Set(items.filter(item => !item.checked).map(item => item.name.trim().toLowerCase()));
+        const fresh = lines.filter(line => !existing.has(line.toLowerCase()));
+        if (fresh.length) assertResult(await sb.from("pantry_items").insert(fresh.map(name => ({user_id: user.id, list_id: activeId, name, ...itemDefaults(name)}))));
+        await loadItems();
+        get("recipeDialog").close();
+        showMessage("status", `Added ${fresh.length} ingredient${fresh.length === 1 ? "" : "s"} to ${activeList().name}.`);
+    }, "recipeStatus"));
     let priceRows = [];
     const svgEl = (tag, attrs, text) => {
         const el = document.createElementNS("http://www.w3.org/2000/svg", tag);

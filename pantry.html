@@ -66,6 +66,7 @@
         </form>
         <p id="priceHint" class="hint">Press Enter to add another. Use Edit for quantity, size and pricing.</p>
         <button id="openItemDetails" class="secondary" type="button">Add with details</button>
+        <button id="openRecipe" class="secondary" type="button">Add from recipe</button>
         <section class="estimate" aria-labelledby="estimateTitle"><h2 id="estimateTitle">Estimated total <strong id="estimateTotal">$0.00</strong></h2><p id="estimateBreakdown"></p><p id="estimateWarning" class="hint"></p></section>
         <section class="items-section"><h2>Need <span id="needCount"></span></h2><div id="neededItems" class="items"></div></section>
         <section class="items-section"><h2>In your cart <span id="checkedCount"></span></h2><div id="checkedItems" class="items"></div></section>
@@ -132,6 +133,16 @@
         </div>
         <p class="hint">Using location asks for browser permission and sends an approximate location to OpenStreetMap. Your region stays on this device.</p>
         <p id="regionStatus" role="status" aria-live="polite"></p>
+    </div>
+</dialog>
+<dialog id="recipeDialog" aria-labelledby="recipeHeading">
+    <div class="dialog-body">
+        <div class="dialog-heading"><h2 id="recipeHeading">Add from recipe</h2><button id="closeRecipe" class="icon-button" type="button" aria-label="Close recipes">×</button></div>
+        <label>Recipe <select id="recipeSelect"></select></label>
+        <div id="recipeIngredients"></div>
+        <p class="hint">Ingredients that match something in your house pantry are unchecked. One ingredient per line is added to your list.</p>
+        <p id="recipeStatus" role="status" aria-live="polite"></p>
+        <button id="addRecipeItems" class="primary" type="button">Add selected to list</button>
     </div>
 </dialog>
 <dialog id="pricesDialog" aria-labelledby="pricesHeading">
