@@ -7,6 +7,7 @@
         get("status").classList.add("status-error");
         get("openDrawer").disabled = true;
         get("historyButton").disabled = true;
+        get("pricesButton").disabled = true;
         return;
     }
     const bucket = sb.storage.from("pantry-receipts");
@@ -609,7 +610,8 @@
         get("checkoutDialog").close();
         await loadLists(checkoutListId);
         await loadPriceMemory();
-        showMessage("status", "Trip saved. Checked items were removed from the list.");
+        await loadStock();
+        showMessage("status", "Trip saved. Checked items were removed from the list and added to your pantry.");
     }
     get("checkoutForm").addEventListener("submit", event => {
         event.preventDefault();
@@ -643,6 +645,66 @@
         }, "checkoutStatus");
     });
 
+    let priceRows = [];
+    const svgEl = (tag, attrs, text) => {
+        const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+        if (text !== undefined) el.textContent = text;
+        return el;
+    };
+    function renderPrices() {
+        const key = get("priceItem").value;
+        const points = priceRows.filter(row => row.key === key);
+        const stats = get("priceStats"), chart = get("priceChart");
+        stats.replaceChildren(); chart.replaceChildren();
+        if (!points.length) return;
+        const values = points.map(point => point.price);
+        const last = values[values.length - 1], avg = values.reduce((a, b) => a + b, 0) / values.length;
+        for (const [label, value] of [["Last paid", money(last)], ["Average", money(avg)], ["Lowest", money(Math.min(...values))], ["Highest", money(Math.max(...values))]]) {
+            const box = $("div", "", label); box.append($("strong", "", value)); stats.append(box);
+        }
+        const width = 600, height = 220, pad = 36;
+        const min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
+        const t0 = points[0].time, tSpan = points[points.length - 1].time - t0 || 1;
+        const x = point => points.length === 1 ? width / 2 : pad + (point.time - t0) / tSpan * (width - pad * 2);
+        const y = point => height - pad - (point.price - min) / span * (height - pad * 2);
+        const svg = svgEl("svg", {viewBox: `0 0 ${width} ${height}`});
+        svg.append(svgEl("text", {x: 4, y: pad, "font-size": 11, fill: "#687c70"}, money(max)));
+        svg.append(svgEl("text", {x: 4, y: height - pad, "font-size": 11, fill: "#687c70"}, money(min)));
+        svg.append(svgEl("text", {x: pad, y: height - 8, "font-size": 11, fill: "#687c70"}, points[0].date));
+        svg.append(svgEl("text", {x: width - pad, y: height - 8, "font-size": 11, fill: "#687c70", "text-anchor": "end"}, points[points.length - 1].date));
+        svg.append(svgEl("polyline", {points: points.map(point => `${x(point)},${y(point)}`).join(" "), fill: "none", stroke: "#176645", "stroke-width": 2.5}));
+        for (const point of points) {
+            const dot = svgEl("circle", {cx: x(point), cy: y(point), r: 4, fill: "#176645"});
+            dot.append(svgEl("title", {}, `${point.date}: ${money(point.price)}`));
+            svg.append(dot);
+        }
+        chart.append(svg);
+        if (points.length > 1) {
+            const change = (last - values[0]) / values[0] * 100;
+            get("pricesStatus").textContent = `${change >= 0 ? "Up" : "Down"} ${Math.abs(change).toFixed(0)}% since ${points[0].date}.`;
+        } else get("pricesStatus").textContent = "Only one purchase recorded so far.";
+    }
+    get("closePrices").addEventListener("click", () => get("pricesDialog").close());
+    get("priceItem").addEventListener("change", renderPrices);
+    get("pricesButton").addEventListener("click", () => run(async () => {
+        showMessage("pricesStatus", "Loading…");
+        const rows = assertResult(await sb.from("pantry_trip_items")
+            .select("name,quantity,line_total,pantry_trips(completed_at)")
+            .eq("user_id", user.id).not("line_total", "is", null).limit(5000)) || [];
+        priceRows = rows.filter(row => Number(row.quantity) > 0 && row.pantry_trips?.completed_at).map(row => {
+            const when = new Date(row.pantry_trips.completed_at);
+            return {key: row.name.trim().toLowerCase(), name: row.name.trim(), time: when.getTime(), date: when.toLocaleDateString(),
+                price: Number(row.line_total) / Number(row.quantity)};
+        }).sort((a, b) => a.time - b.time);
+        const names = new Map(priceRows.map(row => [row.key, row.name]));
+        get("priceItem").replaceChildren(...[...names].sort((a, b) => a[1].localeCompare(b[1])).map(([key, name]) => {
+            const option = $("option", "", name); option.value = key; return option;
+        }));
+        showMessage("pricesStatus", names.size ? "" : "No priced purchases yet. Enter line totals when you finish a trip.");
+        get("pricesDialog").showModal();
+        renderPrices();
+    }, "status"));
     get("historyButton").addEventListener("click", () => run(async () => {
         const dialog = get("historyDialog"), list = get("historyList");
         list.replaceChildren(); showMessage("historyStatus", "Loading…"); dialog.showModal();
@@ -677,7 +739,7 @@
         const result = await sb.auth.getUser();
         if (result.error && result.error.name !== "AuthSessionMissingError") throw new Error(result.error.message);
         user = result.data?.user;
-        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; return; }
+        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; return; }
         region = localStorage.getItem("pantry_region_" + user.id) || "";
         get("regionSelect").value = window.pantryPricing.regions[region] ? region : "";
         if (!get("regionSelect").value) region = "";
