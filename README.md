@@ -3,6 +3,9 @@ The terminal hub for the SeShat Suite of apps.
 
 ## SeShat Pantry
 
+Open `pantry.html` and use your browser's install or **Add to Home Screen**
+option to save Pantry separately from SeShat Hub, with its own icon.
+
 Pantry uses the Hub's Supabase account. In the SQL Editor, run
 `supabase/migrations/20261204000000_pantry_tables.sql` once, followed by
 `supabase/migrations/20261204010000_pantry_checkout.sql`, then
