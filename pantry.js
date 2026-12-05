@@ -902,13 +902,18 @@
     }
     get("closeRecipe").addEventListener("click", () => get("recipeDialog").close());
     get("recipeSelect").addEventListener("change", renderRecipe);
-    get("openRecipe").addEventListener("click", () => run(async () => {
-        recipes = assertResult(await sb.from("seshat_hub_recipes").select("id,title,ingredients").eq("user_id", user.id).eq("recipe_type", "food").order("title")) || [];
-        get("recipeSelect").replaceChildren(...recipes.map(recipe => { const option = $("option", "", recipe.title); option.value = recipe.id; return option; }));
-        showMessage("recipeStatus", recipes.length ? "" : "No food recipes found. Add one on the recipes page first.");
-        renderRecipe();
-        get("recipeDialog").showModal();
-    }));
+    function openRecipes(type) {
+        return run(async () => {
+            recipes = assertResult(await sb.from("seshat_hub_recipes").select("id,title,ingredients").eq("user_id", user.id).eq("recipe_type", type).order("title")) || [];
+            get("recipeSelect").replaceChildren(...recipes.map(recipe => { const option = $("option", "", recipe.title); option.value = recipe.id; return option; }));
+            get("recipeHeading").textContent = `Add from ${type} recipe`;
+            showMessage("recipeStatus", recipes.length ? "" : `No ${type} recipes found. Add one on the recipes page first.`);
+            renderRecipe();
+            get("recipeDialog").showModal();
+        });
+    }
+    get("openRecipe").addEventListener("click", () => openRecipes("food"));
+    get("openHouseholdRecipe").addEventListener("click", () => openRecipes("household"));
     get("addRecipeItems").addEventListener("click", () => run(async () => {
         const lines = [...get("recipeIngredients").querySelectorAll("input:checked")].map(input => input.value.slice(0, 200));
         if (!lines.length) throw new Error("Select at least one ingredient.");

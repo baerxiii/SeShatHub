@@ -23,6 +23,10 @@ to log items at home. Enter decimal quantities (such as `0.5` for half a
 container), set low-stock levels, and add items that need restocking to your
 shopping list. Set a low-stock level greater than zero to enable the alert.
 
+Use **Add from food recipe** or **Add from household recipe** on a shopping
+list to select ingredients from your saved recipes. Ingredients already in
+your house pantry are unchecked by default; review the selection before adding.
+
 In **Add with details** or **Edit**, quantity and its unit describe how much
 you buy (for example, 2 bags); optional size describes each item (500 g per
 bag). Price is per quantity unit. Package sizes and drink deposits are in

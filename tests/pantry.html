@@ -26,6 +26,11 @@ async function run() {
                 {id:"item-2", user_id:"user", list_id:"list-1", name:"Bread", quantity:1, unit:"", checked:false}
             ],
             pantry_stock: [{id:"stock-1",user_id:"user",name:"Rice",quantity:1,unit:"bag",min_quantity:2}],
+            seshat_hub_recipes: [
+                {id:"food-1",user_id:"user",recipe_type:"food",title:"Dinner",ingredients:"Rice\nTomatoes"},
+                {id:"home-1",user_id:"user",recipe_type:"household",title:"Cleaner",ingredients:"Vinegar\nSoap"},
+                {id:"home-other",user_id:"other",recipe_type:"household",title:"Private",ingredients:"Other"}
+            ],
             pantry_trips: [], pantry_trip_items: [], pantry_price_memory: [], pantry_deposit_overrides: []
         };
         window.objects = {};
@@ -52,7 +57,11 @@ async function run() {
                         if (table === "pantry_stock" && op === "insert" && window.failStockInsert) {
                             return Promise.resolve({data:null,error:{message:"Unable to save pantry item"}}).then(resolve,reject);
                         }
-                        if (op === "insert") rows.push({id:crypto.randomUUID(),quantity:1,unit:"",checked:false,...value});
+                        if (op === "insert") {
+                            for (const row of Array.isArray(value) ? value : [value]) {
+                                rows.push({id:crypto.randomUUID(),quantity:1,unit:"",checked:false,...row});
+                            }
+                        }
                         if (op === "upsert") {
                             const prior = rows.find(row => row.user_id === value.user_id && row.region === value.region && row.name_key === value.name_key);
                             if (prior) Object.assign(prior,value); else rows.push({...value});
@@ -271,6 +280,26 @@ async function run() {
     await wait(() => win.rows.pantry_items.some(item => item.name === "cola"),"add beverage without container details");
     check(get("estimateWarning").textContent.includes("may need a container count"),"missing beverage container count explained");
     check(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth,"narrow screen has no horizontal page overflow");
+    get("openRecipe").click();
+    await wait(() => get("recipeDialog").open,"open food recipes");
+    check(get("recipeSelect").options.length === 1 && get("recipeSelect").value === "food-1","food picker only shows food recipes");
+    get("closeRecipe").click();
+    get("openHouseholdRecipe").click();
+    await wait(() => get("recipeDialog").open,"open household recipes");
+    check(get("recipeSelect").options.length === 1 && get("recipeSelect").value === "home-1","household picker only shows own household recipes");
+    const householdIngredients = get("recipeIngredients").querySelectorAll("input");
+    check(householdIngredients.length === 2 && householdIngredients[0].checked,"household ingredients selected");
+    householdIngredients[1].checked = false;
+    get("addRecipeItems").click();
+    await wait(() => !get("recipeDialog").open,"add household ingredients");
+    check(win.rows.pantry_items.some(item => item.name === "Vinegar" && item.list_id === "list-1"),"selected household ingredient added to active list");
+    check(!win.rows.pantry_items.some(item => item.name === "Soap"),"unselected household ingredient not added");
+    get("openHouseholdRecipe").click();
+    await wait(() => get("recipeDialog").open,"reopen household recipes");
+    get("recipeIngredients").querySelectorAll("input")[1].checked = false;
+    get("addRecipeItems").click();
+    await wait(() => !get("recipeDialog").open,"add existing household ingredient again");
+    check(win.rows.pantry_items.filter(item => item.name === "Vinegar" && item.list_id === "list-1").length === 1,"existing household ingredient not duplicated");
     while (win.rows.pantry_lists.length) {
         const count = win.rows.pantry_lists.length;
         get("deleteList").click();
