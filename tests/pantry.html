@@ -57,6 +57,9 @@ async function run() {
                         if (table === "pantry_stock" && op === "insert" && window.failStockInsert) {
                             return Promise.resolve({data:null,error:{message:"Unable to save pantry item"}}).then(resolve,reject);
                         }
+                        if (table === "pantry_stock" && op === "update" && window.failStockSize && "container_size" in value) {
+                            return Promise.resolve({data:null,error:{code:"PGRST204",message:"Could not find container_size"}}).then(resolve,reject);
+                        }
                         if (op === "insert") {
                             for (const row of Array.isArray(value) ? value : [value]) {
                                 rows.push({id:crypto.randomUUID(),quantity:1,unit:"",checked:false,...row});
@@ -113,11 +116,31 @@ async function run() {
     get("stockButton").click();
     await wait(() => !get("stockPage").hidden,"house pantry page opens");
     check(get("listView").hidden && get("stockItems").querySelector(".stock-card"),"pantry page shows stocked items instead of the shopping list");
+    let stockCard = get("stockItems").querySelector(".stock-card");
+    check(!stockCard.open && stockCard.textContent.includes("1 bag on hand"),"pantry entry starts collapsed with quantity visible");
+    stockCard.querySelector("summary").click();
+    await wait(() => stockCard.open,"expand pantry entry");
+    await new Promise(resolve => setTimeout(resolve, 20));
     let quantity = get("stockItems").querySelector('[aria-label="Quantity on hand for Rice"]');
     let minimum = get("stockItems").querySelector('[aria-label="Low-stock level for Rice"]');
     minimum.value = "0.5";
     minimum.dispatchEvent(new win.Event("change"));
     await wait(() => win.rows.pantry_stock[0].min_quantity === 0.5 && get("stockLowCount").textContent === "0","fractional low-stock threshold saved");
+    check(get("stockItems").querySelector(".stock-card").open,"pantry entry stays expanded after saving");
+    let size = get("stockItems").querySelector('[aria-label="Container size for Rice"]');
+    win.failStockSize = true;
+    size.value = "500 g";
+    size.dispatchEvent(new win.Event("change"));
+    await wait(() => get("stockStatus").textContent.includes("database update"),"missing database migration explained");
+    check(!win.rows.pantry_stock[0].container_size,"failed save does not change the stored size");
+    win.failStockSize = false;
+    size.value = "500 g";
+    size.dispatchEvent(new win.Event("change"));
+    await wait(() => win.rows.pantry_stock[0].container_size === "500 g" && get("stockItems").textContent.includes("500 g each"),"container size saved and shown");
+    size = get("stockItems").querySelector('[aria-label="Container size for Rice"]');
+    size.value = "";
+    size.dispatchEvent(new win.Event("change"));
+    await wait(() => win.rows.pantry_stock[0].container_size === "" && !get("stockItems").textContent.includes("500 g each"),"container size can be cleared");
     quantity = get("stockItems").querySelector('[aria-label="Quantity on hand for Rice"]');
     quantity.value = "0.5";
     quantity.dispatchEvent(new win.Event("change"));
@@ -152,6 +175,7 @@ async function run() {
     get("stockName").value = "Oats";
     get("stockQty").value = "0.5";
     get("stockUnit").value = "bags";
+    get("stockSize").value = "1 kg";
     win.failStockInsert = true;
     get("stockForm").requestSubmit();
     await wait(() => get("stockAddStatus").textContent.includes("Unable to save"),"save error displayed in dialog");
@@ -159,7 +183,7 @@ async function run() {
     win.failStockInsert = false;
     get("stockForm").requestSubmit();
     await wait(() => !get("stockAddDialog").open && get("stockStatus").textContent.includes("Added Oats"),"add pantry item closes dialog");
-    check(win.rows.pantry_stock.length === 2 && win.rows.pantry_stock[1].quantity === 0.5 && get("stockItems").textContent.includes("Oats"),"fractional pantry item saved and displayed");
+    check(win.rows.pantry_stock.length === 2 && win.rows.pantry_stock[1].quantity === 0.5 && win.rows.pantry_stock[1].container_size === "1 kg" && get("stockItems").textContent.includes("1 kg each"),"fractional pantry item and size saved and displayed");
     get("backToList").click();
     await wait(() => !get("listView").hidden,"return to shopping list (" + win.location.hash + ")");
     get("regionButton").click();

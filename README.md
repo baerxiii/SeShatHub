@@ -25,6 +25,10 @@ Open **House pantry** for a dedicated inventory view and use **Add to pantry**
 to log items at home. Enter decimal quantities (such as `0.5` for half a
 container), set low-stock levels, and add items that need restocking to your
 shopping list. Set a low-stock level greater than zero to enable the alert.
+Select an item to expand its controls and optionally record its container size
+(for example, `500 g` per bag). To enable container sizes, apply
+`supabase/migrations/20261205050000_pantry_stock_container_size.sql` in the
+Supabase SQL Editor after the earlier pantry stock migrations.
 
 Use **Add from food recipe** or **Add from household recipe** on a shopping
 list to select ingredients from your saved recipes. Ingredients already in

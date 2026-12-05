@@ -133,10 +133,17 @@
         const defaults = itemDefaults(entry.name);
         assertResult(await sb.from("pantry_items").insert({user_id: user.id, list_id: activeId, name: entry.name, ...defaults, unit: entry.unit || defaults.unit || ""}));
     }
+    function assertStockResult(result) {
+        if (result.error && ["PGRST204", "42703"].includes(result.error.code) && /container_size/i.test(result.error.message || "")) {
+            throw new Error("Container size requires the pantry database update. Apply the container size migration in Supabase.");
+        }
+        return assertResult(result);
+    }
     async function changeStock(entry, fields) {
-        assertResult(await sb.from("pantry_stock").update(fields).eq("user_id", user.id).eq("id", entry.id));
+        assertStockResult(await sb.from("pantry_stock").update(fields).eq("user_id", user.id).eq("id", entry.id));
         await loadStock();
     }
+    const expandedStock = new Set();
     function renderStock() {
         const box = get("stockItems");
         box.replaceChildren();
@@ -147,12 +154,20 @@
         get("addLowItems").hidden = !low.length;
         get("addLowItems").textContent = `Add ${low.length} low item${low.length === 1 ? "" : "s"} to list`;
         for (const entry of stock) {
-            const row = $("article", "stock-card" + (isLow(entry) ? " stock-card-low" : ""));
+            const row = $("details", "stock-card" + (isLow(entry) ? " stock-card-low" : ""));
+            row.open = expandedStock.has(entry.id);
+            row.addEventListener("toggle", () => {
+                if (row.open) expandedStock.add(entry.id);
+                else expandedStock.delete(entry.id);
+            });
+            const summary = $("summary", "stock-card-summary");
             const icon = $("span", "stock-card-icon", "🥫");
             icon.setAttribute("aria-hidden", "true");
             const name = $("div", "stock-card-name", entry.name);
-            if (entry.unit) name.append($("span", "stock-card-quantity", entry.unit));
+            const description = `${entry.quantity}${entry.unit ? " " + entry.unit : ""} on hand${entry.container_size ? " · " + entry.container_size + " each" : ""}`;
+            name.append($("span", "stock-card-quantity", description));
             if (isLow(entry)) name.append($("span", "low-badge", "Running low"));
+            summary.append(icon, name);
             const quantity = $("input", "stock-quantity-input");
             quantity.type = "number"; quantity.min = "0"; quantity.step = "any"; quantity.required = true; quantity.value = entry.quantity;
             quantity.setAttribute("aria-label", "Quantity on hand for " + entry.name);
@@ -219,8 +234,22 @@
             const lowLabel = $("label", "stock-level-label", "Low at");
             lowLabel.append(min);
             levels.append(quantityLabel, lowLabel);
+            const sizeLabel = $("label", "stock-level-label stock-size-label", "Container size (optional)");
+            const size = $("input");
+            size.type = "text";
+            size.maxLength = 80;
+            size.placeholder = "e.g. 500 g or 1 L";
+            size.value = entry.container_size || "";
+            size.setAttribute("aria-label", "Container size for " + entry.name);
+            size.addEventListener("change", () => {
+                const value = size.value.trim();
+                if (value !== (entry.container_size || "")) {
+                    run(() => changeStock(entry, {container_size: value}), "stockStatus");
+                }
+            });
+            sizeLabel.append(size);
             controls.append(stepControls, add, remove);
-            row.append(icon, name, levels, controls);
+            row.append(summary, levels, sizeLabel, controls);
             box.append(row);
         }
         if (!stock.length) {
@@ -253,8 +282,11 @@
             try {
                 const name = get("stockName").value.trim(), quantity = Number(get("stockQty").value);
                 if (!name || !Number.isFinite(quantity) || quantity < 0) throw new Error("Enter an item name and a valid quantity.");
-                assertResult(await sb.from("pantry_stock").insert({user_id: user.id, name, quantity, unit: get("stockUnit").value.trim()}));
-                get("stockName").value = ""; get("stockQty").value = "1"; get("stockUnit").value = "";
+                const size = get("stockSize").value.trim();
+                const values = {user_id: user.id, name, quantity, unit: get("stockUnit").value.trim()};
+                if (size) values.container_size = size;
+                assertStockResult(await sb.from("pantry_stock").insert(values));
+                get("stockName").value = ""; get("stockQty").value = "1"; get("stockUnit").value = ""; get("stockSize").value = "";
                 get("stockAddDialog").close();
                 try {
                     await loadStock();
