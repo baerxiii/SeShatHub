@@ -18,6 +18,10 @@ be retried safely from the same browser tab. Receipt photos are optional and
 stored in the private `pantry-receipts` bucket. Trip history opens a
 short-lived link to the photo.
 
+Open **House pantry** for a dedicated inventory view: track what is on hand,
+adjust quantities as you use things, set low-stock levels, and add items that
+need restocking to your shopping list.
+
 Enter quantities, packaging, sizes, estimated price per quantity unit (such as
 per case or kilogram), tax class and deposit containers in **Add with details**
 or **Edit**. Choose a Canadian province or territory in **Shopping region**.

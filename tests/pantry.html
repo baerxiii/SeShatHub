@@ -25,6 +25,7 @@ async function run() {
                 {id:"item-1", user_id:"user", list_id:"list-1", name:"Milk", quantity:1, unit:"", checked:false},
                 {id:"item-2", user_id:"user", list_id:"list-1", name:"Bread", quantity:1, unit:"", checked:false}
             ],
+            pantry_stock: [{id:"stock-1",user_id:"user",name:"Rice",quantity:1,unit:"bag",min_quantity:2}],
             pantry_trips: [], pantry_trip_items: [], pantry_price_memory: [], pantry_deposit_overrides: []
         };
         window.objects = {};
@@ -90,12 +91,25 @@ async function run() {
     const frame = document.createElement("iframe");
     document.body.append(frame);
     frame.srcdoc = source.replace(
-        '<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"><\/script>\n<script src="seshat-core.js"><\/script>\n<script src="pantry-pricing.js"><\/script>\n<script src="pantry.js"><\/script>',
+        /<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/@supabase\/supabase-js@2"><\/script>\s*<script src="seshat-core\.js"><\/script>\s*<script src="pantry-pricing\.js[^"]*"><\/script>\s*<script src="pantry\.js[^"]*"><\/script>/,
         '<script>(' + setup.toString() + ')();<\/script><script>' + pricing + '<\/script><script>' + js + '<\/script>'
     );
     await new Promise(resolve => frame.onload = resolve);
     const win = frame.contentWindow, doc = frame.contentDocument, get = id => doc.getElementById(id);
     await wait(() => get("neededItems").querySelectorAll(".item").length === 2,"items loaded");
+    check(get("stockSummaryCount").textContent === "1" && get("stockLowCount").textContent === "1","pantry summary counts");
+    get("stockButton").click();
+    await wait(() => !get("stockPage").hidden,"house pantry page opens");
+    check(get("listView").hidden && get("stockItems").querySelector(".stock-card"),"pantry page shows stocked items instead of the shopping list");
+    get("stockItems").querySelector('[aria-label="Use one Rice"]').click();
+    await wait(() => win.rows.pantry_stock[0].quantity === 0,"use stock quantity");
+    get("stockName").value = "Oats";
+    get("stockQty").value = "2";
+    get("stockUnit").value = "bags";
+    get("stockForm").requestSubmit();
+    await wait(() => win.rows.pantry_stock.length === 2,"add pantry item");
+    get("backToList").click();
+    await wait(() => !get("listView").hidden,"return to shopping list (" + win.location.hash + ")");
     get("regionButton").click();
     check(get("regionDialog").open && get("regionDialog").contains(get("detectRegion")),"region controls open from the region button");
     check(win.permissionRequests === 0 && win.locationRequests.length === 0,"location is not requested automatically");
@@ -188,6 +202,12 @@ async function run() {
     get("regionSelect").value = "BC";
     get("regionSelect").dispatchEvent(new win.Event("change"));
     check(get("estimateBreakdown").textContent.includes("$3.60"),"BC override restored when switching back");
+    get("stockButton").click();
+    await wait(() => !get("stockPage").hidden,"reopen house pantry");
+    get("addLowItems").click();
+    await wait(() => win.rows.pantry_items.some(item => item.name === "Rice") && get("stockStatus").textContent.includes("Added"),"add low-stock pantry item to shopping list");
+    get("backToList").click();
+    await wait(() => !get("listView").hidden,"return to list after restocking");
     get("itemName").value = "cola";
     get("addItemForm").requestSubmit();
     await wait(() => win.rows.pantry_items.some(item => item.name === "cola"),"add beverage without container details");

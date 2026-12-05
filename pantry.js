@@ -21,6 +21,16 @@
     let checkoutId = null, checkoutListId = null, checkoutIds = [], uploadedPath = null, pendingSave = null;
     const pendingKey = () => "seshat_pantry_pending_trip_" + user.id;
 
+    function renderPage() {
+        const showStock = Boolean(user) && location.hash === "#stock";
+        document.body.classList.toggle("stock-page-active", showStock);
+        get("stockPage").hidden = !showStock;
+        get("listView").hidden = showStock || !activeId;
+        get("noLists").hidden = showStock || !!activeId;
+        document.title = showStock ? "House Pantry · SeShat Pantry" : "SeShat Pantry";
+    }
+    window.addEventListener("hashchange", renderPage);
+
     function showMessage(id, message, error = false) {
         const node = get(id);
         node.textContent = message;
@@ -126,21 +136,27 @@
         box.replaceChildren();
         get("stockCount").textContent = String(stock.length);
         const low = stock.filter(entry => isLow(entry) && !onList(entry));
+        get("stockSummaryCount").textContent = String(stock.length);
+        get("stockLowCount").textContent = String(stock.filter(isLow).length);
         get("addLowItems").hidden = !low.length;
         get("addLowItems").disabled = !activeId;
         get("addLowItems").textContent = `Add ${low.length} low item${low.length === 1 ? "" : "s"} to list`;
         for (const entry of stock) {
-            const row = $("div", "item");
-            const name = $("div", "item-name", entry.name);
-            name.append($("small", "", `${entry.quantity} ${entry.unit || ""}`.trim()));
-            if (isLow(entry)) name.append($("span", "low-badge", "Low"));
+            const row = $("article", "stock-card" + (isLow(entry) ? " stock-card-low" : ""));
+            const icon = $("span", "stock-card-icon", "🥫");
+            icon.setAttribute("aria-hidden", "true");
+            const name = $("div", "stock-card-name", entry.name);
+            name.append($("span", "stock-card-quantity", `${entry.quantity} ${entry.unit || ""}`.trim()));
+            if (isLow(entry)) name.append($("span", "low-badge", "Running low"));
             const use = $("button", "quiet-button", "−1");
             use.type = "button";
+            use.classList.add("stock-step");
             use.disabled = Number(entry.quantity) <= 0;
             use.setAttribute("aria-label", "Use one " + entry.name);
             use.addEventListener("click", () => run(() => changeStock(entry, {quantity: Math.max(0, Number(entry.quantity) - 1)}), "stockStatus"));
             const more = $("button", "quiet-button", "+1");
             more.type = "button";
+            more.classList.add("stock-step");
             more.setAttribute("aria-label", "Add one " + entry.name);
             more.addEventListener("click", () => run(() => changeStock(entry, {quantity: Number(entry.quantity) + 1}), "stockStatus"));
             const min = $("input", "min-input");
@@ -154,6 +170,7 @@
             });
             const add = $("button", isLow(entry) ? "primary" : "secondary", "Add to list");
             add.type = "button";
+            add.classList.add("stock-card-add");
             add.disabled = !activeId;
             add.title = activeId ? "" : "Create a list first";
             add.setAttribute("aria-label", `Add ${entry.name} to ${activeList()?.name || "list"}`);
@@ -173,10 +190,20 @@
                     await loadStock();
                 }, "stockStatus");
             });
-            row.append(name, use, more, min, add, remove);
+            const controls = $("div", "stock-card-controls");
+            const stepControls = $("div", "stock-step-controls");
+            stepControls.append(use, more);
+            const lowLabel = $("label", "stock-min-label", "Low at");
+            lowLabel.append(min);
+            controls.append(stepControls, lowLabel, add, remove);
+            row.append(icon, name, controls);
             box.append(row);
         }
-        if (!stock.length) box.append($("p", "muted", "Nothing stored yet. Add what you have at home."));
+        if (!stock.length) {
+            const empty = $("div", "stock-empty");
+            empty.append($("span", "stock-empty-icon", "🫙"), $("h3", "", "Your shelves are ready"), $("p", "muted", "Add the things you keep at home and your pantry will take shape."));
+            box.append(empty);
+        }
     }
     get("addLowItems").addEventListener("click", () => run(async () => {
         const low = stock.filter(entry => isLow(entry) && !onList(entry));
@@ -232,8 +259,14 @@
         option.value = code;
         get("regionSelect").append(option);
     });
-    get("stockButton").addEventListener("click", () => get("stockDialog").showModal());
-    get("closeStock").addEventListener("click", () => get("stockDialog").close());
+    get("stockButton").addEventListener("click", () => {
+        if (location.hash !== "#stock") location.hash = "stock";
+        else renderPage();
+    });
+    get("backToList").addEventListener("click", () => {
+        if (location.hash !== "#list") location.hash = "list";
+        else renderPage();
+    });
     get("regionButton").addEventListener("click", () => get("regionDialog").showModal());
     get("closeRegion").addEventListener("click", () => get("regionDialog").close());
     get("regionSelect").addEventListener("change", () => applyRegion(get("regionSelect").value));
@@ -324,8 +357,7 @@
             }));
             nav.append(button);
         }
-        get("listView").hidden = !activeId;
-        get("noLists").hidden = !!activeId;
+        renderPage();
         if (activeList()) get("listTitle").textContent = activeList().name;
         renderStock();
     }
@@ -913,7 +945,7 @@
         const result = await sb.auth.getUser();
         if (result.error && result.error.name !== "AuthSessionMissingError") throw new Error(result.error.message);
         user = result.data?.user;
-        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; get("stockButton").disabled = true; return; }
+        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; get("stockButton").disabled = true; renderPage(); return; }
         region = localStorage.getItem("pantry_region_" + user.id) || "";
         get("regionSelect").value = window.pantryPricing.regions[region] ? region : "";
         if (!get("regionSelect").value) region = "";
@@ -922,6 +954,7 @@
         await loadPriceMemory();
         await loadStock();
         await loadFrequent();
+        renderPage();
         get("regionButton").textContent = region ? "📍 " + window.pantryPricing.regions[region].name : "📍 Set region";
         const saved = sessionStorage.getItem(pendingKey());
         if (saved) {
