@@ -48,6 +48,8 @@
             <label>Unit <input id="stockUnit" maxlength="40" placeholder="e.g. bags"></label>
             <button class="primary" type="submit">Add to pantry</button>
         </form>
+        <button id="addLowItems" class="secondary" type="button" hidden></button>
+        <p class="hint">Set a low-stock level on an item (the small number box) to be told when it runs low. −1 / +1 adjust what you have.</p>
         <p id="stockStatus" role="status" aria-live="polite"></p>
         <div id="stockItems" class="items"></div>
     </section>

@@ -78,26 +78,55 @@
         stock = assertResult(await sb.from("pantry_stock").select("*").eq("user_id", user.id).order("created_at")) || [];
         renderStock();
     }
+    const isLow = entry => Number(entry.min_quantity) > 0 && Number(entry.quantity) <= Number(entry.min_quantity);
+    const onList = entry => items.some(item => !item.checked && item.name.trim().toLowerCase() === entry.name.trim().toLowerCase());
+    async function addStockToList(entry) {
+        const defaults = itemDefaults(entry.name);
+        assertResult(await sb.from("pantry_items").insert({user_id: user.id, list_id: activeId, name: entry.name, ...defaults, unit: entry.unit || defaults.unit || ""}));
+    }
+    async function changeStock(entry, fields) {
+        assertResult(await sb.from("pantry_stock").update(fields).eq("user_id", user.id).eq("id", entry.id));
+        await loadStock();
+    }
     function renderStock() {
         const box = get("stockItems");
         box.replaceChildren();
         get("stockCount").textContent = String(stock.length);
+        const low = stock.filter(entry => isLow(entry) && !onList(entry));
+        get("addLowItems").hidden = !low.length;
+        get("addLowItems").disabled = !activeId;
+        get("addLowItems").textContent = `Add ${low.length} low item${low.length === 1 ? "" : "s"} to list`;
         for (const entry of stock) {
             const row = $("div", "item");
             const name = $("div", "item-name", entry.name);
             name.append($("small", "", `${entry.quantity} ${entry.unit || ""}`.trim()));
-            const add = $("button", "secondary", "Add to list");
+            if (isLow(entry)) name.append($("span", "low-badge", "Low"));
+            const use = $("button", "quiet-button", "−1");
+            use.type = "button";
+            use.disabled = Number(entry.quantity) <= 0;
+            use.setAttribute("aria-label", "Use one " + entry.name);
+            use.addEventListener("click", () => run(() => changeStock(entry, {quantity: Math.max(0, Number(entry.quantity) - 1)}), "stockStatus"));
+            const more = $("button", "quiet-button", "+1");
+            more.type = "button";
+            more.setAttribute("aria-label", "Add one " + entry.name);
+            more.addEventListener("click", () => run(() => changeStock(entry, {quantity: Number(entry.quantity) + 1}), "stockStatus"));
+            const min = $("input", "min-input");
+            min.type = "number"; min.min = "0"; min.step = "any"; min.value = entry.min_quantity;
+            min.title = "Low-stock level";
+            min.setAttribute("aria-label", "Low-stock level for " + entry.name);
+            min.addEventListener("change", () => {
+                const value = Number(min.value);
+                if (!Number.isFinite(value) || value < 0) { min.value = entry.min_quantity; return; }
+                run(() => changeStock(entry, {min_quantity: value}), "stockStatus");
+            });
+            const add = $("button", isLow(entry) ? "primary" : "secondary", "Add to list");
             add.type = "button";
             add.disabled = !activeId;
             add.title = activeId ? "" : "Create a list first";
             add.setAttribute("aria-label", `Add ${entry.name} to ${activeList()?.name || "list"}`);
             add.addEventListener("click", () => run(async () => {
-                const existing = items.find(item => !item.checked && item.name.trim().toLowerCase() === entry.name.trim().toLowerCase());
-                if (existing) {
-                    showMessage("stockStatus", `${entry.name} is already on your list.`);
-                    return;
-                }
-                assertResult(await sb.from("pantry_items").insert({user_id: user.id, list_id: activeId, name: entry.name, ...itemDefaults(entry.name), unit: entry.unit || itemDefaults(entry.name).unit || ""}));
+                if (onList(entry)) { showMessage("stockStatus", `${entry.name} is already on your list.`); return; }
+                await addStockToList(entry);
                 await loadItems();
                 showMessage("stockStatus", `Added ${entry.name} to ${activeList().name}.`);
             }, "stockStatus"));
@@ -111,11 +140,17 @@
                     await loadStock();
                 }, "stockStatus");
             });
-            row.append(name, add, remove);
+            row.append(name, use, more, min, add, remove);
             box.append(row);
         }
         if (!stock.length) box.append($("p", "muted", "Nothing stored yet. Add what you have at home."));
     }
+    get("addLowItems").addEventListener("click", () => run(async () => {
+        const low = stock.filter(entry => isLow(entry) && !onList(entry));
+        for (const entry of low) await addStockToList(entry);
+        await loadItems();
+        showMessage("stockStatus", `Added ${low.length} low item${low.length === 1 ? "" : "s"} to ${activeList().name}.`);
+    }, "stockStatus"));
     get("stockForm").addEventListener("submit", event => {
         event.preventDefault();
         run(async () => {
