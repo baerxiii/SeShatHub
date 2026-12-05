@@ -10,6 +10,9 @@
 <header class="topbar">
     <button id="openDrawer" class="icon-button" type="button" aria-label="Open lists" aria-controls="drawer" aria-expanded="false">☰</button>
     <a class="brand" href="index.html">SeShat <strong>Pantry</strong></a>
+    <button id="regionButton" class="quiet-button" type="button" aria-haspopup="dialog">📍 Set region</button>
+    <button id="spendingButton" class="quiet-button" type="button">Spending</button>
+    <button id="pricesButton" class="quiet-button" type="button">Prices</button>
     <button id="historyButton" class="quiet-button" type="button">History</button>
 </header>
 
@@ -38,17 +41,18 @@
         <p>Sign in on SeShatHub to keep your lists and shopping history together on your devices.</p>
         <a class="primary link-button" href="index.html">Go to sign in</a>
     </section>
-    <section id="regionSettings" class="region-settings" aria-labelledby="regionHeading" hidden>
-        <h2 id="regionHeading">Shopping region</h2>
-        <p class="hint">Choose a province or territory for tax and deposit estimates, or use your location.</p>
-        <div class="region-controls">
-            <label for="regionSelect">Province or territory
-                <select id="regionSelect"><option value="">Choose a region</option></select>
-            </label>
-            <button id="detectRegion" class="secondary" type="button">Use my location</button>
-        </div>
-        <p class="hint">Using location asks for browser permission and sends an approximate location to OpenStreetMap. Your region stays on this device.</p>
-        <p id="regionStatus" role="status" aria-live="polite"></p>
+    <section id="stockSection" class="stock" aria-labelledby="stockHeading" hidden>
+        <h2 id="stockHeading">In the house pantry <span id="stockCount"></span></h2>
+        <form id="stockForm" class="stock-form">
+            <label>Item <input id="stockName" maxlength="200" placeholder="e.g. rice" autocomplete="off" required></label>
+            <label>Qty <input id="stockQty" type="number" min="0" step="any" value="1" required></label>
+            <label>Unit <input id="stockUnit" maxlength="40" placeholder="e.g. bags"></label>
+            <button class="primary" type="submit">Add to pantry</button>
+        </form>
+        <button id="addLowItems" class="secondary" type="button" hidden></button>
+        <p class="hint">Set a low-stock level on an item (the small number box) to be told when it runs low. −1 / +1 adjust what you have.</p>
+        <p id="stockStatus" role="status" aria-live="polite"></p>
+        <div id="stockItems" class="items"></div>
     </section>
     <section id="listView" hidden>
         <div class="list-heading">
@@ -63,6 +67,7 @@
         </form>
         <p id="priceHint" class="hint">Press Enter to add another. Use Edit for quantity, size and pricing.</p>
         <button id="openItemDetails" class="secondary" type="button">Add with details</button>
+        <button id="openRecipe" class="secondary" type="button">Add from recipe</button>
         <section class="estimate" aria-labelledby="estimateTitle"><h2 id="estimateTitle">Estimated total <strong id="estimateTotal">$0.00</strong></h2><p id="estimateBreakdown"></p><p id="estimateWarning" class="hint"></p></section>
         <section class="items-section"><h2>Need <span id="needCount"></span></h2><div id="neededItems" class="items"></div></section>
         <section class="items-section"><h2>In your cart <span id="checkedCount"></span></h2><div id="checkedItems" class="items"></div></section>
@@ -115,6 +120,50 @@
     <div class="dialog-body">
         <div class="dialog-heading"><h2 id="historyHeading">Shopping history</h2><button id="closeHistory" class="icon-button" type="button" aria-label="Close history">×</button></div>
         <p id="historyStatus" role="status"></p><div id="historyList"></div>
+    </div>
+</dialog>
+<dialog id="regionDialog" aria-labelledby="regionHeading">
+    <div class="dialog-body">
+        <div class="dialog-heading"><h2 id="regionHeading">Shopping region</h2><button id="closeRegion" class="icon-button" type="button" aria-label="Close region">×</button></div>
+        <p class="hint">Choose a province or territory for tax and deposit estimates, or use your location.</p>
+        <div class="region-controls">
+            <label for="regionSelect">Province or territory
+                <select id="regionSelect"><option value="">Choose a region</option></select>
+            </label>
+            <button id="detectRegion" class="secondary" type="button">Use my location</button>
+        </div>
+        <p class="hint">Using location asks for browser permission and sends an approximate location to OpenStreetMap. Your region stays on this device.</p>
+        <p id="regionStatus" role="status" aria-live="polite"></p>
+    </div>
+</dialog>
+<dialog id="recipeDialog" aria-labelledby="recipeHeading">
+    <div class="dialog-body">
+        <div class="dialog-heading"><h2 id="recipeHeading">Add from recipe</h2><button id="closeRecipe" class="icon-button" type="button" aria-label="Close recipes">×</button></div>
+        <label>Recipe <select id="recipeSelect"></select></label>
+        <div id="recipeIngredients"></div>
+        <p class="hint">Ingredients that match something in your house pantry are unchecked. One ingredient per line is added to your list.</p>
+        <p id="recipeStatus" role="status" aria-live="polite"></p>
+        <button id="addRecipeItems" class="primary" type="button">Add selected to list</button>
+    </div>
+</dialog>
+<dialog id="spendingDialog" aria-labelledby="spendingHeading">
+    <div class="dialog-body">
+        <div class="dialog-heading"><h2 id="spendingHeading">Spending</h2><button id="closeSpending" class="icon-button" type="button" aria-label="Close spending">×</button></div>
+        <label>Monthly budget ($) <input id="budgetInput" type="number" min="0" step="1" placeholder="Optional"></label>
+        <div id="spendingStats" class="price-stats"></div>
+        <div id="spendingChart" role="img" aria-label="Spending by month"></div>
+        <p class="hint">Totals come from trips where you entered the total paid. Budget is saved on this device.</p>
+        <p id="spendingStatus" role="status"></p>
+    </div>
+</dialog>
+<dialog id="pricesDialog" aria-labelledby="pricesHeading">
+    <div class="dialog-body">
+        <div class="dialog-heading"><h2 id="pricesHeading">Price history</h2><button id="closePrices" class="icon-button" type="button" aria-label="Close prices">×</button></div>
+        <label>Item <select id="priceItem"></select></label>
+        <div id="priceStats" class="price-stats"></div>
+        <div id="priceChart" role="img" aria-label="Price over time"></div>
+        <p class="hint">Price per unit from trips where you entered a line total.</p>
+        <p id="pricesStatus" role="status"></p>
     </div>
 </dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>

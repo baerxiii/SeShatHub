@@ -7,6 +7,7 @@
         get("status").classList.add("status-error");
         get("openDrawer").disabled = true;
         get("historyButton").disabled = true;
+        get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true;
         return;
     }
     const bucket = sb.storage.from("pantry-receipts");
@@ -16,7 +17,7 @@
         if (text !== undefined) el.textContent = text;
         return el;
     };
-    let user, lists = [], items = [], priceMemory = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false;
+    let user, lists = [], items = [], priceMemory = [], stock = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false;
     let checkoutId = null, checkoutListId = null, checkoutIds = [], uploadedPath = null, pendingSave = null;
     const pendingKey = () => "seshat_pantry_pending_trip_" + user.id;
 
@@ -73,6 +74,94 @@
             const option = $("option"); option.value = item.name; return option;
         }));
     }
+    async function loadStock() {
+        stock = assertResult(await sb.from("pantry_stock").select("*").eq("user_id", user.id).order("created_at")) || [];
+        renderStock();
+    }
+    const isLow = entry => Number(entry.min_quantity) > 0 && Number(entry.quantity) <= Number(entry.min_quantity);
+    const onList = entry => items.some(item => !item.checked && item.name.trim().toLowerCase() === entry.name.trim().toLowerCase());
+    async function addStockToList(entry) {
+        const defaults = itemDefaults(entry.name);
+        assertResult(await sb.from("pantry_items").insert({user_id: user.id, list_id: activeId, name: entry.name, ...defaults, unit: entry.unit || defaults.unit || ""}));
+    }
+    async function changeStock(entry, fields) {
+        assertResult(await sb.from("pantry_stock").update(fields).eq("user_id", user.id).eq("id", entry.id));
+        await loadStock();
+    }
+    function renderStock() {
+        const box = get("stockItems");
+        box.replaceChildren();
+        get("stockCount").textContent = String(stock.length);
+        const low = stock.filter(entry => isLow(entry) && !onList(entry));
+        get("addLowItems").hidden = !low.length;
+        get("addLowItems").disabled = !activeId;
+        get("addLowItems").textContent = `Add ${low.length} low item${low.length === 1 ? "" : "s"} to list`;
+        for (const entry of stock) {
+            const row = $("div", "item");
+            const name = $("div", "item-name", entry.name);
+            name.append($("small", "", `${entry.quantity} ${entry.unit || ""}`.trim()));
+            if (isLow(entry)) name.append($("span", "low-badge", "Low"));
+            const use = $("button", "quiet-button", "−1");
+            use.type = "button";
+            use.disabled = Number(entry.quantity) <= 0;
+            use.setAttribute("aria-label", "Use one " + entry.name);
+            use.addEventListener("click", () => run(() => changeStock(entry, {quantity: Math.max(0, Number(entry.quantity) - 1)}), "stockStatus"));
+            const more = $("button", "quiet-button", "+1");
+            more.type = "button";
+            more.setAttribute("aria-label", "Add one " + entry.name);
+            more.addEventListener("click", () => run(() => changeStock(entry, {quantity: Number(entry.quantity) + 1}), "stockStatus"));
+            const min = $("input", "min-input");
+            min.type = "number"; min.min = "0"; min.step = "any"; min.value = entry.min_quantity;
+            min.title = "Low-stock level";
+            min.setAttribute("aria-label", "Low-stock level for " + entry.name);
+            min.addEventListener("change", () => {
+                const value = Number(min.value);
+                if (!Number.isFinite(value) || value < 0) { min.value = entry.min_quantity; return; }
+                run(() => changeStock(entry, {min_quantity: value}), "stockStatus");
+            });
+            const add = $("button", isLow(entry) ? "primary" : "secondary", "Add to list");
+            add.type = "button";
+            add.disabled = !activeId;
+            add.title = activeId ? "" : "Create a list first";
+            add.setAttribute("aria-label", `Add ${entry.name} to ${activeList()?.name || "list"}`);
+            add.addEventListener("click", () => run(async () => {
+                if (onList(entry)) { showMessage("stockStatus", `${entry.name} is already on your list.`); return; }
+                await addStockToList(entry);
+                await loadItems();
+                showMessage("stockStatus", `Added ${entry.name} to ${activeList().name}.`);
+            }, "stockStatus"));
+            const remove = $("button", "quiet-button danger", "×");
+            remove.type = "button";
+            remove.setAttribute("aria-label", "Remove " + entry.name + " from pantry");
+            remove.addEventListener("click", () => {
+                if (!window.confirm(`Remove "${entry.name}" from your pantry?`)) return;
+                run(async () => {
+                    assertResult(await sb.from("pantry_stock").delete().eq("user_id", user.id).eq("id", entry.id));
+                    await loadStock();
+                }, "stockStatus");
+            });
+            row.append(name, use, more, min, add, remove);
+            box.append(row);
+        }
+        if (!stock.length) box.append($("p", "muted", "Nothing stored yet. Add what you have at home."));
+    }
+    get("addLowItems").addEventListener("click", () => run(async () => {
+        const low = stock.filter(entry => isLow(entry) && !onList(entry));
+        for (const entry of low) await addStockToList(entry);
+        await loadItems();
+        showMessage("stockStatus", `Added ${low.length} low item${low.length === 1 ? "" : "s"} to ${activeList().name}.`);
+    }, "stockStatus"));
+    get("stockForm").addEventListener("submit", event => {
+        event.preventDefault();
+        run(async () => {
+            const name = get("stockName").value.trim(), quantity = Number(get("stockQty").value);
+            if (!name || !Number.isFinite(quantity) || quantity < 0) throw new Error("Enter an item name and a valid quantity.");
+            assertResult(await sb.from("pantry_stock").insert({user_id: user.id, name, quantity, unit: get("stockUnit").value.trim()}));
+            get("stockName").value = ""; get("stockQty").value = "1"; get("stockUnit").value = "";
+            await loadStock();
+            get("stockName").focus();
+        }, "stockStatus");
+    });
     function findMemory(name) {
         return priceMemory.find(item => item.name_key === name.trim().toLowerCase());
     }
@@ -98,6 +187,7 @@
     function applyRegion(code) {
         region = window.pantryPricing.regions[code] ? code : "";
         get("regionSelect").value = region;
+        get("regionButton").textContent = region ? "📍 " + window.pantryPricing.regions[region].name : "📍 Set region";
         if (user) localStorage.setItem("pantry_region_" + user.id, region);
         renderItems();
         showMessage("regionStatus", region
@@ -109,6 +199,8 @@
         option.value = code;
         get("regionSelect").append(option);
     });
+    get("regionButton").addEventListener("click", () => get("regionDialog").showModal());
+    get("closeRegion").addEventListener("click", () => get("regionDialog").close());
     get("regionSelect").addEventListener("change", () => applyRegion(get("regionSelect").value));
     get("detectRegion").addEventListener("click", () => run(async () => {
         if (!navigator.geolocation) throw new Error("Location is unavailable. Choose your region manually.");
@@ -200,6 +292,7 @@
         get("listView").hidden = !activeId;
         get("noLists").hidden = !!activeId;
         if (activeList()) get("listTitle").textContent = activeList().name;
+        renderStock();
     }
     function renderItems() {
         const needed = get("neededItems"), checked = get("checkedItems");
@@ -555,7 +648,8 @@
         get("checkoutDialog").close();
         await loadLists(checkoutListId);
         await loadPriceMemory();
-        showMessage("status", "Trip saved. Checked items were removed from the list.");
+        await loadStock();
+        showMessage("status", "Trip saved. Checked items were removed from the list and added to your pantry.");
     }
     get("checkoutForm").addEventListener("submit", event => {
         event.preventDefault();
@@ -589,6 +683,165 @@
         }, "checkoutStatus");
     });
 
+    let months = [];
+    const budgetKey = () => "pantry_budget_" + user.id;
+    function renderSpending() {
+        const budget = Number(get("budgetInput").value) || 0;
+        const stats = get("spendingStats"), chart = get("spendingChart");
+        stats.replaceChildren(); chart.replaceChildren();
+        if (!months.length) return;
+        const current = months[months.length - 1];
+        const totals = months.reduce((sum, m) => ({total: sum.total + m.total, tax: sum.tax + m.tax, deposit: sum.deposit + m.deposit, trips: sum.trips + m.trips}), {total: 0, tax: 0, deposit: 0, trips: 0});
+        for (const [label, value] of [["This month", money(current.total)], ["Avg / month", money(totals.total / months.length)], ["Tax paid", money(totals.tax)], ["Deposits paid", money(totals.deposit)]]) {
+            const box = $("div", "", label); box.append($("strong", "", value)); stats.append(box);
+        }
+        const width = 600, height = 220, pad = 30;
+        const max = Math.max(budget, ...months.map(m => m.total), 1);
+        const slot = (width - pad * 2) / months.length, barWidth = Math.min(40, slot * 0.7);
+        const svg = svgEl("svg", {viewBox: `0 0 ${width} ${height}`});
+        months.forEach((m, index) => {
+            const barHeight = m.total / max * (height - pad * 2), cx = pad + slot * index + slot / 2;
+            const over = budget > 0 && m.total > budget;
+            const bar = svgEl("rect", {x: cx - barWidth / 2, y: height - pad - barHeight, width: barWidth, height: barHeight, fill: over ? "#a53434" : "#176645", rx: 3});
+            bar.append(svgEl("title", {}, `${m.label}: ${money(m.total)} over ${m.trips} trip(s)`));
+            svg.append(bar, svgEl("text", {x: cx, y: height - 10, "font-size": 10, fill: "#687c70", "text-anchor": "middle"}, m.label));
+        });
+        if (budget > 0) {
+            const by = height - pad - budget / max * (height - pad * 2);
+            svg.append(svgEl("line", {x1: pad, x2: width - pad, y1: by, y2: by, stroke: "#e8ad42", "stroke-width": 2, "stroke-dasharray": "6 4"}));
+        }
+        chart.append(svg);
+        get("spendingStatus").textContent = budget > 0
+            ? (current.total > budget ? `Over budget by ${money(current.total - budget)} this month.` : `${money(budget - current.total)} left in this month's budget.`)
+            : "";
+    }
+    get("closeSpending").addEventListener("click", () => get("spendingDialog").close());
+    get("budgetInput").addEventListener("input", () => {
+        localStorage.setItem(budgetKey(), get("budgetInput").value);
+        renderSpending();
+    });
+    get("spendingButton").addEventListener("click", () => run(async () => {
+        const trips = assertResult(await sb.from("pantry_trips").select("total,tax_paid,deposit_paid,completed_at").eq("user_id", user.id).not("total", "is", null).limit(5000)) || [];
+        const byMonth = new Map();
+        for (const trip of trips) {
+            const when = new Date(trip.completed_at);
+            const key = `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, "0")}`;
+            const m = byMonth.get(key) || {key, label: when.toLocaleDateString(undefined, {month: "short"}), total: 0, tax: 0, deposit: 0, trips: 0};
+            m.total += Number(trip.total); m.tax += Number(trip.tax_paid || 0); m.deposit += Number(trip.deposit_paid || 0); m.trips++;
+            byMonth.set(key, m);
+        }
+        const now = new Date();
+        months = [];
+        for (let i = 11; i >= 0; i--) {
+            const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+            const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+            months.push(byMonth.get(key) || {key, label: d.toLocaleDateString(undefined, {month: "short"}), total: 0, tax: 0, deposit: 0, trips: 0});
+        }
+        get("budgetInput").value = localStorage.getItem(budgetKey()) || "";
+        showMessage("spendingStatus", trips.length ? "" : "No trips with a total yet. Enter the total paid when you finish a trip.");
+        get("spendingDialog").showModal();
+        renderSpending();
+    }));
+    let recipes = [];
+    function ingredientLines(text) {
+        return String(text || "").split(/\r?\n/).map(line => line.replace(/^\s*(?:[-*•]|\[.?\])\s*/, "").trim()).filter(Boolean);
+    }
+    const haveAtHome = line => {
+        const lower = line.toLowerCase();
+        return stock.some(entry => Number(entry.quantity) > 0 && lower.includes(entry.name.trim().toLowerCase()));
+    };
+    function renderRecipe() {
+        const box = get("recipeIngredients");
+        box.replaceChildren();
+        const recipe = recipes.find(row => row.id === get("recipeSelect").value);
+        for (const line of ingredientLines(recipe?.ingredients)) {
+            const label = $("label", "recipe-line");
+            const box1 = $("input"); box1.type = "checkbox"; box1.value = line; box1.checked = !haveAtHome(line);
+            label.append(box1, document.createTextNode(" " + line));
+            if (!box1.checked) label.append($("small", "have-badge", "have at home"));
+            box.append(label);
+        }
+        if (!box.childElementCount) box.append($("p", "muted", "This recipe has no ingredients listed."));
+    }
+    get("closeRecipe").addEventListener("click", () => get("recipeDialog").close());
+    get("recipeSelect").addEventListener("change", renderRecipe);
+    get("openRecipe").addEventListener("click", () => run(async () => {
+        recipes = assertResult(await sb.from("seshat_hub_recipes").select("id,title,ingredients").eq("user_id", user.id).eq("recipe_type", "food").order("title")) || [];
+        get("recipeSelect").replaceChildren(...recipes.map(recipe => { const option = $("option", "", recipe.title); option.value = recipe.id; return option; }));
+        showMessage("recipeStatus", recipes.length ? "" : "No food recipes found. Add one on the recipes page first.");
+        renderRecipe();
+        get("recipeDialog").showModal();
+    }));
+    get("addRecipeItems").addEventListener("click", () => run(async () => {
+        const lines = [...get("recipeIngredients").querySelectorAll("input:checked")].map(input => input.value.slice(0, 200));
+        if (!lines.length) throw new Error("Select at least one ingredient.");
+        const existing = new Set(items.filter(item => !item.checked).map(item => item.name.trim().toLowerCase()));
+        const fresh = lines.filter(line => !existing.has(line.toLowerCase()));
+        if (fresh.length) assertResult(await sb.from("pantry_items").insert(fresh.map(name => ({user_id: user.id, list_id: activeId, name, ...itemDefaults(name)}))));
+        await loadItems();
+        get("recipeDialog").close();
+        showMessage("status", `Added ${fresh.length} ingredient${fresh.length === 1 ? "" : "s"} to ${activeList().name}.`);
+    }, "recipeStatus"));
+    let priceRows = [];
+    const svgEl = (tag, attrs, text) => {
+        const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+        if (text !== undefined) el.textContent = text;
+        return el;
+    };
+    function renderPrices() {
+        const key = get("priceItem").value;
+        const points = priceRows.filter(row => row.key === key);
+        const stats = get("priceStats"), chart = get("priceChart");
+        stats.replaceChildren(); chart.replaceChildren();
+        if (!points.length) return;
+        const values = points.map(point => point.price);
+        const last = values[values.length - 1], avg = values.reduce((a, b) => a + b, 0) / values.length;
+        for (const [label, value] of [["Last paid", money(last)], ["Average", money(avg)], ["Lowest", money(Math.min(...values))], ["Highest", money(Math.max(...values))]]) {
+            const box = $("div", "", label); box.append($("strong", "", value)); stats.append(box);
+        }
+        const width = 600, height = 220, pad = 36;
+        const min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
+        const t0 = points[0].time, tSpan = points[points.length - 1].time - t0 || 1;
+        const x = point => points.length === 1 ? width / 2 : pad + (point.time - t0) / tSpan * (width - pad * 2);
+        const y = point => height - pad - (point.price - min) / span * (height - pad * 2);
+        const svg = svgEl("svg", {viewBox: `0 0 ${width} ${height}`});
+        svg.append(svgEl("text", {x: 4, y: pad, "font-size": 11, fill: "#687c70"}, money(max)));
+        svg.append(svgEl("text", {x: 4, y: height - pad, "font-size": 11, fill: "#687c70"}, money(min)));
+        svg.append(svgEl("text", {x: pad, y: height - 8, "font-size": 11, fill: "#687c70"}, points[0].date));
+        svg.append(svgEl("text", {x: width - pad, y: height - 8, "font-size": 11, fill: "#687c70", "text-anchor": "end"}, points[points.length - 1].date));
+        svg.append(svgEl("polyline", {points: points.map(point => `${x(point)},${y(point)}`).join(" "), fill: "none", stroke: "#176645", "stroke-width": 2.5}));
+        for (const point of points) {
+            const dot = svgEl("circle", {cx: x(point), cy: y(point), r: 4, fill: "#176645"});
+            dot.append(svgEl("title", {}, `${point.date}: ${money(point.price)}`));
+            svg.append(dot);
+        }
+        chart.append(svg);
+        if (points.length > 1) {
+            const change = (last - values[0]) / values[0] * 100;
+            get("pricesStatus").textContent = `${change >= 0 ? "Up" : "Down"} ${Math.abs(change).toFixed(0)}% since ${points[0].date}.`;
+        } else get("pricesStatus").textContent = "Only one purchase recorded so far.";
+    }
+    get("closePrices").addEventListener("click", () => get("pricesDialog").close());
+    get("priceItem").addEventListener("change", renderPrices);
+    get("pricesButton").addEventListener("click", () => run(async () => {
+        showMessage("pricesStatus", "Loading…");
+        const rows = assertResult(await sb.from("pantry_trip_items")
+            .select("name,quantity,line_total,pantry_trips(completed_at)")
+            .eq("user_id", user.id).not("line_total", "is", null).limit(5000)) || [];
+        priceRows = rows.filter(row => Number(row.quantity) > 0 && row.pantry_trips?.completed_at).map(row => {
+            const when = new Date(row.pantry_trips.completed_at);
+            return {key: row.name.trim().toLowerCase(), name: row.name.trim(), time: when.getTime(), date: when.toLocaleDateString(),
+                price: Number(row.line_total) / Number(row.quantity)};
+        }).sort((a, b) => a.time - b.time);
+        const names = new Map(priceRows.map(row => [row.key, row.name]));
+        get("priceItem").replaceChildren(...[...names].sort((a, b) => a[1].localeCompare(b[1])).map(([key, name]) => {
+            const option = $("option", "", name); option.value = key; return option;
+        }));
+        showMessage("pricesStatus", names.size ? "" : "No priced purchases yet. Enter line totals when you finish a trip.");
+        get("pricesDialog").showModal();
+        renderPrices();
+    }, "status"));
     get("historyButton").addEventListener("click", () => run(async () => {
         const dialog = get("historyDialog"), list = get("historyList");
         list.replaceChildren(); showMessage("historyStatus", "Loading…"); dialog.showModal();
@@ -623,14 +876,16 @@
         const result = await sb.auth.getUser();
         if (result.error && result.error.name !== "AuthSessionMissingError") throw new Error(result.error.message);
         user = result.data?.user;
-        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; return; }
+        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; return; }
         region = localStorage.getItem("pantry_region_" + user.id) || "";
         get("regionSelect").value = window.pantryPricing.regions[region] ? region : "";
         if (!get("regionSelect").value) region = "";
         await loadDepositRates();
         await loadLists();
         await loadPriceMemory();
-        get("regionSettings").hidden = false;
+        await loadStock();
+        get("stockSection").hidden = false;
+        get("regionButton").textContent = region ? "📍 " + window.pantryPricing.regions[region].name : "📍 Set region";
         const saved = sessionStorage.getItem(pendingKey());
         if (saved) {
             pendingSave = JSON.parse(saved);
