@@ -16,7 +16,7 @@
         if (text !== undefined) el.textContent = text;
         return el;
     };
-    let user, lists = [], items = [], priceMemory = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false;
+    let user, lists = [], items = [], priceMemory = [], stock = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false;
     let checkoutId = null, checkoutListId = null, checkoutIds = [], uploadedPath = null, pendingSave = null;
     const pendingKey = () => "seshat_pantry_pending_trip_" + user.id;
 
@@ -73,6 +73,59 @@
             const option = $("option"); option.value = item.name; return option;
         }));
     }
+    async function loadStock() {
+        stock = assertResult(await sb.from("pantry_stock").select("*").eq("user_id", user.id).order("created_at")) || [];
+        renderStock();
+    }
+    function renderStock() {
+        const box = get("stockItems");
+        box.replaceChildren();
+        get("stockCount").textContent = String(stock.length);
+        for (const entry of stock) {
+            const row = $("div", "item");
+            const name = $("div", "item-name", entry.name);
+            name.append($("small", "", `${entry.quantity} ${entry.unit || ""}`.trim()));
+            const add = $("button", "secondary", "Add to list");
+            add.type = "button";
+            add.disabled = !activeId;
+            add.title = activeId ? "" : "Create a list first";
+            add.setAttribute("aria-label", `Add ${entry.name} to ${activeList()?.name || "list"}`);
+            add.addEventListener("click", () => run(async () => {
+                const existing = items.find(item => !item.checked && item.name.trim().toLowerCase() === entry.name.trim().toLowerCase());
+                if (existing) {
+                    showMessage("stockStatus", `${entry.name} is already on your list.`);
+                    return;
+                }
+                assertResult(await sb.from("pantry_items").insert({user_id: user.id, list_id: activeId, name: entry.name, ...itemDefaults(entry.name), unit: entry.unit || itemDefaults(entry.name).unit || ""}));
+                await loadItems();
+                showMessage("stockStatus", `Added ${entry.name} to ${activeList().name}.`);
+            }, "stockStatus"));
+            const remove = $("button", "quiet-button danger", "×");
+            remove.type = "button";
+            remove.setAttribute("aria-label", "Remove " + entry.name + " from pantry");
+            remove.addEventListener("click", () => {
+                if (!window.confirm(`Remove "${entry.name}" from your pantry?`)) return;
+                run(async () => {
+                    assertResult(await sb.from("pantry_stock").delete().eq("user_id", user.id).eq("id", entry.id));
+                    await loadStock();
+                }, "stockStatus");
+            });
+            row.append(name, add, remove);
+            box.append(row);
+        }
+        if (!stock.length) box.append($("p", "muted", "Nothing stored yet. Add what you have at home."));
+    }
+    get("stockForm").addEventListener("submit", event => {
+        event.preventDefault();
+        run(async () => {
+            const name = get("stockName").value.trim(), quantity = Number(get("stockQty").value);
+            if (!name || !Number.isFinite(quantity) || quantity < 0) throw new Error("Enter an item name and a valid quantity.");
+            assertResult(await sb.from("pantry_stock").insert({user_id: user.id, name, quantity, unit: get("stockUnit").value.trim()}));
+            get("stockName").value = ""; get("stockQty").value = "1"; get("stockUnit").value = "";
+            await loadStock();
+            get("stockName").focus();
+        }, "stockStatus");
+    });
     function findMemory(name) {
         return priceMemory.find(item => item.name_key === name.trim().toLowerCase());
     }
@@ -200,6 +253,7 @@
         get("listView").hidden = !activeId;
         get("noLists").hidden = !!activeId;
         if (activeList()) get("listTitle").textContent = activeList().name;
+        renderStock();
     }
     function renderItems() {
         const needed = get("neededItems"), checked = get("checkedItems");
@@ -630,6 +684,8 @@
         await loadDepositRates();
         await loadLists();
         await loadPriceMemory();
+        await loadStock();
+        get("stockSection").hidden = false;
         get("regionSettings").hidden = false;
         const saved = sessionStorage.getItem(pendingKey());
         if (saved) {
