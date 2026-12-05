@@ -96,7 +96,8 @@ async function run() {
     await new Promise(resolve => frame.onload = resolve);
     const win = frame.contentWindow, doc = frame.contentDocument, get = id => doc.getElementById(id);
     await wait(() => get("neededItems").querySelectorAll(".item").length === 2,"items loaded");
-    check(!get("regionSettings").hidden && !get("detectRegion").closest("dialog"),"region controls visible without opening a drawer");
+    get("regionButton").click();
+    check(get("regionDialog").open && get("regionDialog").contains(get("detectRegion")),"region controls open from the region button");
     check(win.permissionRequests === 0 && win.locationRequests.length === 0,"location is not requested automatically");
     get("detectRegion").click();
     await wait(() => get("regionSelect").value === "BC","location detection");

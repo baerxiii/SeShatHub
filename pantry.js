@@ -7,7 +7,7 @@
         get("status").classList.add("status-error");
         get("openDrawer").disabled = true;
         get("historyButton").disabled = true;
-        get("pricesButton").disabled = true;
+        get("pricesButton").disabled = true; get("regionButton").disabled = true;
         return;
     }
     const bucket = sb.storage.from("pantry-receipts");
@@ -152,6 +152,7 @@
     function applyRegion(code) {
         region = window.pantryPricing.regions[code] ? code : "";
         get("regionSelect").value = region;
+        get("regionButton").textContent = region ? "📍 " + window.pantryPricing.regions[region].name : "📍 Set region";
         if (user) localStorage.setItem("pantry_region_" + user.id, region);
         renderItems();
         showMessage("regionStatus", region
@@ -163,6 +164,8 @@
         option.value = code;
         get("regionSelect").append(option);
     });
+    get("regionButton").addEventListener("click", () => get("regionDialog").showModal());
+    get("closeRegion").addEventListener("click", () => get("regionDialog").close());
     get("regionSelect").addEventListener("change", () => applyRegion(get("regionSelect").value));
     get("detectRegion").addEventListener("click", () => run(async () => {
         if (!navigator.geolocation) throw new Error("Location is unavailable. Choose your region manually.");
@@ -739,7 +742,7 @@
         const result = await sb.auth.getUser();
         if (result.error && result.error.name !== "AuthSessionMissingError") throw new Error(result.error.message);
         user = result.data?.user;
-        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; return; }
+        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; get("regionButton").disabled = true; return; }
         region = localStorage.getItem("pantry_region_" + user.id) || "";
         get("regionSelect").value = window.pantryPricing.regions[region] ? region : "";
         if (!get("regionSelect").value) region = "";
@@ -748,7 +751,7 @@
         await loadPriceMemory();
         await loadStock();
         get("stockSection").hidden = false;
-        get("regionSettings").hidden = false;
+        get("regionButton").textContent = region ? "📍 " + window.pantryPricing.regions[region].name : "📍 Set region";
         const saved = sessionStorage.getItem(pendingKey());
         if (saved) {
             pendingSave = JSON.parse(saved);

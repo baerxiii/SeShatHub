@@ -10,6 +10,7 @@
 <header class="topbar">
     <button id="openDrawer" class="icon-button" type="button" aria-label="Open lists" aria-controls="drawer" aria-expanded="false">☰</button>
     <a class="brand" href="index.html">SeShat <strong>Pantry</strong></a>
+    <button id="regionButton" class="quiet-button" type="button" aria-haspopup="dialog">📍 Set region</button>
     <button id="pricesButton" class="quiet-button" type="button">Prices</button>
     <button id="historyButton" class="quiet-button" type="button">History</button>
 </header>
@@ -38,18 +39,6 @@
         <h1>Make room for easier shopping.</h1>
         <p>Sign in on SeShatHub to keep your lists and shopping history together on your devices.</p>
         <a class="primary link-button" href="index.html">Go to sign in</a>
-    </section>
-    <section id="regionSettings" class="region-settings" aria-labelledby="regionHeading" hidden>
-        <h2 id="regionHeading">Shopping region</h2>
-        <p class="hint">Choose a province or territory for tax and deposit estimates, or use your location.</p>
-        <div class="region-controls">
-            <label for="regionSelect">Province or territory
-                <select id="regionSelect"><option value="">Choose a region</option></select>
-            </label>
-            <button id="detectRegion" class="secondary" type="button">Use my location</button>
-        </div>
-        <p class="hint">Using location asks for browser permission and sends an approximate location to OpenStreetMap. Your region stays on this device.</p>
-        <p id="regionStatus" role="status" aria-live="polite"></p>
     </section>
     <section id="stockSection" class="stock" aria-labelledby="stockHeading" hidden>
         <h2 id="stockHeading">In the house pantry <span id="stockCount"></span></h2>
@@ -127,6 +116,20 @@
     <div class="dialog-body">
         <div class="dialog-heading"><h2 id="historyHeading">Shopping history</h2><button id="closeHistory" class="icon-button" type="button" aria-label="Close history">×</button></div>
         <p id="historyStatus" role="status"></p><div id="historyList"></div>
+    </div>
+</dialog>
+<dialog id="regionDialog" aria-labelledby="regionHeading">
+    <div class="dialog-body">
+        <div class="dialog-heading"><h2 id="regionHeading">Shopping region</h2><button id="closeRegion" class="icon-button" type="button" aria-label="Close region">×</button></div>
+        <p class="hint">Choose a province or territory for tax and deposit estimates, or use your location.</p>
+        <div class="region-controls">
+            <label for="regionSelect">Province or territory
+                <select id="regionSelect"><option value="">Choose a region</option></select>
+            </label>
+            <button id="detectRegion" class="secondary" type="button">Use my location</button>
+        </div>
+        <p class="hint">Using location asks for browser permission and sends an approximate location to OpenStreetMap. Your region stays on this device.</p>
+        <p id="regionStatus" role="status" aria-live="polite"></p>
     </div>
 </dialog>
 <dialog id="pricesDialog" aria-labelledby="pricesHeading">
