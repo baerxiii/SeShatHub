@@ -7,7 +7,7 @@
         get("status").classList.add("status-error");
         get("openDrawer").disabled = true;
         get("historyButton").disabled = true;
-        get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true;
+        get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; get("stockButton").disabled = true;
         return;
     }
     const bucket = sb.storage.from("pantry-receipts");
@@ -17,7 +17,7 @@
         if (text !== undefined) el.textContent = text;
         return el;
     };
-    let user, lists = [], items = [], priceMemory = [], stock = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false;
+    let user, lists = [], items = [], priceMemory = [], frequent = [], stock = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false;
     let checkoutId = null, checkoutListId = null, checkoutIds = [], uploadedPath = null, pendingSave = null;
     const pendingKey = () => "seshat_pantry_pending_trip_" + user.id;
 
@@ -73,6 +73,39 @@
         get("rememberedItems").replaceChildren(...priceMemory.map(item => {
             const option = $("option"); option.value = item.name; return option;
         }));
+    }
+    async function loadFrequent() {
+        const rows = assertResult(await sb.from("pantry_trip_items").select("name").eq("user_id", user.id).limit(3000)) || [];
+        const counts = new Map();
+        for (const row of rows) {
+            const key = row.name.trim().toLowerCase();
+            const entry = counts.get(key) || {name: row.name.trim(), count: 0};
+            entry.count++;
+            counts.set(key, entry);
+        }
+        frequent = [...counts.values()].filter(entry => entry.count >= 2).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+        const known = new Set(priceMemory.map(item => item.name_key));
+        const extra = frequent.filter(entry => !known.has(entry.name.toLowerCase())).map(entry => { const o = $("option"); o.value = entry.name; return o; });
+        get("rememberedItems").append(...extra);
+        renderSuggestions();
+    }
+    function renderSuggestions() {
+        const box = get("suggestions");
+        box.replaceChildren();
+        const onList = new Set(items.filter(item => !item.checked).map(item => item.name.trim().toLowerCase()));
+        const picks = frequent.filter(entry => !onList.has(entry.name.toLowerCase())).slice(0, 8);
+        box.hidden = !picks.length || !activeId;
+        if (box.hidden) return;
+        box.append($("span", "hint", "You often buy:"));
+        for (const entry of picks) {
+            const button = $("button", "", "+ " + entry.name);
+            button.type = "button";
+            button.addEventListener("click", () => run(async () => {
+                assertResult(await sb.from("pantry_items").insert({user_id: user.id, list_id: activeId, name: entry.name, ...itemDefaults(entry.name)}));
+                await loadItems();
+            }));
+            box.append(button);
+        }
     }
     async function loadStock() {
         stock = assertResult(await sb.from("pantry_stock").select("*").eq("user_id", user.id).order("created_at")) || [];
@@ -199,6 +232,8 @@
         option.value = code;
         get("regionSelect").append(option);
     });
+    get("stockButton").addEventListener("click", () => get("stockDialog").showModal());
+    get("closeStock").addEventListener("click", () => get("stockDialog").close());
     get("regionButton").addEventListener("click", () => get("regionDialog").showModal());
     get("closeRegion").addEventListener("click", () => get("regionDialog").close());
     get("regionSelect").addEventListener("change", () => applyRegion(get("regionSelect").value));
@@ -304,6 +339,7 @@
         get("checkoutHint").textContent = bought ? `${bought} item${bought === 1 ? "" : "s"} ready to save` : "Check items as you shop.";
         get("checkoutButton").disabled = !bought;
         renderEstimate();
+        renderSuggestions();
         for (const item of items) {
             const row = $("div", "item" + (item.checked ? " checked" : ""));
             const toggle = $("button", "check", item.checked ? "✓" : "");
@@ -649,6 +685,7 @@
         await loadLists(checkoutListId);
         await loadPriceMemory();
         await loadStock();
+        await loadFrequent();
         showMessage("status", "Trip saved. Checked items were removed from the list and added to your pantry.");
     }
     get("checkoutForm").addEventListener("submit", event => {
@@ -876,7 +913,7 @@
         const result = await sb.auth.getUser();
         if (result.error && result.error.name !== "AuthSessionMissingError") throw new Error(result.error.message);
         user = result.data?.user;
-        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; return; }
+        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; get("stockButton").disabled = true; return; }
         region = localStorage.getItem("pantry_region_" + user.id) || "";
         get("regionSelect").value = window.pantryPricing.regions[region] ? region : "";
         if (!get("regionSelect").value) region = "";
@@ -884,7 +921,7 @@
         await loadLists();
         await loadPriceMemory();
         await loadStock();
-        get("stockSection").hidden = false;
+        await loadFrequent();
         get("regionButton").textContent = region ? "📍 " + window.pantryPricing.regions[region].name : "📍 Set region";
         const saved = sessionStorage.getItem(pendingKey());
         if (saved) {
