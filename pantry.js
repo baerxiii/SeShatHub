@@ -17,7 +17,7 @@
         if (text !== undefined) el.textContent = text;
         return el;
     };
-    let user, lists = [], items = [], priceMemory = [], frequent = [], stock = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false;
+    let user, lists = [], items = [], priceMemory = [], frequent = [], stock = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false, taxOverride = false;
     let checkoutId = null, checkoutListId = null, checkoutIds = [], uploadedPath = null, pendingSave = null;
     const pendingKey = () => "seshat_pantry_pending_trip_" + user.id;
 
@@ -378,12 +378,21 @@
         get("editSizeUnit").value = item.size_unit || "";
         get("editPrice").value = item.estimated_unit_price ?? "";
         get("editTax").value = item.tax_class || "unknown";
+        taxOverride = false;
+        updateTaxHelp();
         get("editDeposit").value = item.deposit_containers ?? 0;
         const existingRate = overridesForRegion()[String(item.name || "").trim().toLowerCase()];
         get("editDepositOverride").value = existingRate ?? "";
         depositOverride = false;
+        get("packageDetails").open = false;
+        get("depositDetails").open = false;
         showMessage("editStatus", "");
         get("editDialog").showModal();
+    }
+    function updateTaxHelp() {
+        get("taxHelp").textContent = get("editTax").value === "unknown"
+            ? "Not enough information to suggest a tax class. Select one if you know it."
+            : "Suggestion or saved choice only: check the product and shopping region. Tax rules can depend on packaging and ingredients.";
     }
     get("openItemDetails").addEventListener("click", () => {
         const name = get("itemName").value.trim();
@@ -504,9 +513,15 @@
             if (!Number.isInteger(packageCount) || packageCount < 1 || !Number.isInteger(depositContainers) || depositContainers < 0) throw new Error("Enter whole numbers for package and deposit counts.");
             if (depositContainers > 0 && !Number.isInteger(quantity)) throw new Error("Use a whole quantity for deposit-bearing packages.");
             const size = get("editSize").value, sizeUnit = get("editSizeUnit").value;
-            if (!!size !== !!sizeUnit) throw new Error("Enter both a size and its unit, or leave both blank.");
+            if (!!size !== !!sizeUnit) {
+                get("packageDetails").open = true;
+                throw new Error("Enter both a size and its unit, or leave both blank.");
+            }
             const rate = get("editDepositOverride").value;
-            if (rate !== "" && !region) throw new Error("Choose a region before saving a deposit override.");
+            if (rate !== "" && !region) {
+                get("depositDetails").open = true;
+                throw new Error("Choose a region before saving a deposit override.");
+            }
             const nameKey = name.toLowerCase(), existingRate = overridesForRegion()[nameKey];
             let rateChanged = false;
             if (region && rate !== "") {
@@ -543,6 +558,11 @@
         }, "editStatus");
     });
     get("editDeposit").addEventListener("input", () => { depositOverride = true; });
+    get("editTax").addEventListener("change", () => { taxOverride = true; updateTaxHelp(); });
+    get("editForm").addEventListener("invalid", event => {
+        const section = event.target.closest("details");
+        if (section) section.open = true;
+    }, true);
     function suggestDeposit() {
         if (depositOverride) return;
         const detected = window.pantryPricing.defaults(get("editName").value);
@@ -556,9 +576,10 @@
     }
     get("editPackage").addEventListener("change", suggestDeposit);
     get("editPackCount").addEventListener("input", suggestDeposit);
-    get("editName").addEventListener("change", () => {
+    get("editName").addEventListener("input", () => {
         const detected = window.pantryPricing.defaults(get("editName").value);
-        if (get("editTax").value === "unknown" && detected.tax_class !== "unknown") get("editTax").value = detected.tax_class;
+        if (!taxOverride) get("editTax").value = detected.tax_class;
+        updateTaxHelp();
         suggestDeposit();
     });
     get("itemName").addEventListener("input", () => {

@@ -59,6 +59,17 @@ test("soda tax and deposits are suggestions, not guesses about unlabelled contai
     assert.equal(defaults("cola").deposit_containers, 0);
     assert.equal(defaults("2 bottles of sparkling water").tax_class, "gst");
     assert.equal(defaults("2 bottles of sparkling water").deposit_containers, 2);
+    assert.equal(defaults("soda water").tax_class, "gst");
+    assert.equal(defaults("baking soda").tax_class, "unknown");
+});
+
+test("basic grocery suggestions are conservative about ambiguous names", () => {
+    for (const name of ["Rice", "Milk", "Eggs", "Garlic Powder", "Onion Powder", "Italian Seasoning"]) {
+        assert.equal(defaults(name).tax_class, "exempt", name);
+    }
+    for (const name of ["rice crackers", "milkshake", "drink squirts", "chocolate", "salted nuts"]) {
+        assert.equal(defaults(name).tax_class, "unknown", name);
+    }
 });
 
 test("unit comparison respects package size and weight pricing", () => {

@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>SeShat Pantry</title>
-    <link rel="stylesheet" href="pantry.css?v=20261205g">
+    <link rel="stylesheet" href="pantry.css?v=20261205h">
 </head>
 <body>
 <header class="topbar">
@@ -111,18 +111,28 @@
     <form id="editForm" class="dialog-body">
         <div class="dialog-heading"><h2 id="editHeading">Edit item</h2><button class="icon-button close-edit" type="button" aria-label="Close">×</button></div>
         <label>Name <input id="editName" maxlength="200" required></label>
-        <div class="two-columns"><label>Quantity <input id="editQuantity" type="number" min="0.01" step="any" required></label><label>Unit <input id="editUnit" maxlength="40" placeholder="e.g. kg or each"></label></div>
-        <div class="two-columns">
+        <div class="two-columns"><label>Quantity <input id="editQuantity" type="number" min="0.01" step="any" required></label><label>Quantity unit (optional) <input id="editUnit" maxlength="40" placeholder="e.g. bags or kg" aria-describedby="quantityHelp"></label></div>
+        <p id="quantityHelp" class="hint">How many you are buying: for example, 2 bags. Leave the unit blank for individual items.</p>
+        <label>Estimated price per quantity unit ($) <input id="editPrice" type="number" min="0" max="9999999999.99" step="0.01" placeholder="e.g. price per bag or kg"></label>
+        <label>Tax class <select id="editTax" aria-describedby="taxHelp"><option value="unknown">Unknown / review</option><option value="exempt">No tax / zero-rated</option><option value="gst">GST only (verify for HST)</option><option value="gst_pst">Standard taxable</option><option value="gst_liquor">Liquor (verify)</option></select></label>
+        <p id="taxHelp" class="hint" aria-live="polite"></p>
+        <details id="packageDetails" class="item-details">
+        <summary>Package and size (optional)</summary>
+        <div class="item-detail-fields"><div class="two-columns">
             <label>Package <select id="editPackage"><option value="each">Each</option><option value="case">Case</option><option value="carton">Carton</option><option value="pack">Pack</option><option value="can">Can</option><option value="bottle">Bottle</option><option value="box">Box</option><option value="bag">Bag</option><option value="other">Other</option></select></label>
             <label>Items per package <input id="editPackCount" type="number" min="1" max="10000" step="1" required></label>
         </div>
-        <div class="two-columns"><label>Size per item <input id="editSize" type="number" min="0.001" step="any" placeholder="Optional"></label><label>Size unit <select id="editSizeUnit"><option value="">None</option><option>mL</option><option>L</option><option>g</option><option>kg</option><option>oz</option><option>lb</option></select></label></div>
-        <div class="two-columns"><label>Estimated price per quantity unit ($) <input id="editPrice" type="number" min="0" max="9999999999.99" step="0.01" placeholder="e.g. per case or kg"></label>
-            <label>Tax class <select id="editTax"><option value="unknown">Unknown / review</option><option value="exempt">Exempt</option><option value="gst">GST only (verify for HST)</option><option value="gst_pst">Standard taxable</option><option value="gst_liquor">Liquor (verify)</option></select></label></div>
+        <div class="two-columns"><label>Size per item <input id="editSize" type="number" min="0.001" step="any" placeholder="Optional" aria-describedby="sizeHelp"></label><label>Size unit <select id="editSizeUnit" aria-describedby="sizeHelp"><option value="">None</option><option>mL</option><option>L</option><option>g</option><option>kg</option><option>oz</option><option>lb</option></select></label></div>
+        <p id="sizeHelp" class="hint">The amount inside each item: for 2 bags of 500 g rice, quantity is 2 bags and size is 500 g per bag.</p></div>
+        </details>
+        <details id="depositDetails" class="item-details">
+        <summary>Drink deposits (optional)</summary>
+        <div class="item-detail-fields">
         <label>Deposit containers per package <input id="editDeposit" type="number" min="0" max="10000" step="1" required></label>
         <p class="hint">For drinks, enter the number of deposit-bearing cans or bottles in each package. A zero count adds no deposit.</p>
         <label>Deposit override per container ($) <input id="editDepositOverride" type="number" min="0" max="100" step="0.01" placeholder="Use regional estimate"></label>
         <p class="hint">Leave the override blank to use the regional estimate; enter 0 for no deposit. Overrides are saved by item name and region and sync across devices. Recycling fees may be extra.</p>
+        </div></details>
         <p id="editStatus" role="status"></p>
         <button id="saveItemDetails" class="primary" type="submit">Save changes</button>
     </form>
@@ -199,7 +209,7 @@
 </dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="seshat-core.js"></script>
-<script src="pantry-pricing.js?v=20261205g"></script>
-<script src="pantry.js?v=20261205g"></script>
+<script src="pantry-pricing.js?v=20261205h"></script>
+<script src="pantry.js?v=20261205h"></script>
 </body>
 </html>

@@ -18,14 +18,15 @@
     const round = value => Math.round((value + Number.EPSILON) * 100) / 100;
 
     function defaults(name) {
-        const text = name.toLowerCase();
-        const soda = /\b(pop|soda|cola|coke|pepsi|sprite|ginger ale|root beer)\b/.test(text);
+        const text = name.trim().toLowerCase().replace(/\s+/g, " ");
+        const soda = !/\b(baking soda|soda water|soda crackers|popcorn)\b/.test(text) && /\b(pop|soda|cola|coke|pepsi|sprite|ginger ale|root beer)\b/.test(text);
         const sparkling = /\b(sparkling water|soda water)\b/.test(text);
+        const staple = /^(milk|eggs?|bread|rice|flour|sugar|butter|cheese|oats|pasta|beans|lentils|apples?|bananas?|carrots?|onions?|potatoes|potato|tomatoes|tomato|garlic|salt|pepper|garlic powder|onion powder|italian seasoning)$/.test(text);
         const pack = text.match(/\b(\d+)\s*[- ]?(?:pack|pk|cans?|bottles?)\b|\b(?:case|pack|carton)\s+of\s+(\d+)\b/);
         const count = pack ? Number(pack[1] || pack[2]) : 1;
         const container = /\b(cans?|bottles?)\b/.test(text);
         return {
-            tax_class: soda ? "gst_pst" : sparkling ? "gst" : "unknown",
+            tax_class: soda ? "gst_pst" : sparkling ? "gst" : staple ? "exempt" : "unknown",
             package_type: pack ? "pack" : container ? (/\bcans?\b/.test(text) ? "can" : "bottle") : "each",
             package_count: pack ? count : 1,
             deposit_containers: (soda || sparkling) && (pack || container) ? count : 0

@@ -23,9 +23,13 @@ to log items at home. Enter decimal quantities (such as `0.5` for half a
 container), set low-stock levels, and add items that need restocking to your
 shopping list. Set a low-stock level greater than zero to enable the alert.
 
-Enter quantities, packaging, sizes, estimated price per quantity unit (such as
-per case or kilogram), tax class and deposit containers in **Add with details**
-or **Edit**. Choose a Canadian province or territory in **Shopping region**.
+In **Add with details** or **Edit**, quantity and its unit describe how much
+you buy (for example, 2 bags); optional size describes each item (500 g per
+bag). Price is per quantity unit. Package sizes and drink deposits are in
+optional sections. The app suggests tax classes for some recognizable items;
+ambiguous names remain unknown. Check suggestions against the product and
+your region, or choose a class yourself. Previously reviewed choices for a
+matching name take precedence. Choose a Canadian province or territory in **Shopping region**.
 The choice is stored per account on this browser, so each device can use the
 region where it is shopping. Alternatively, click **Use my location**:
 the browser asks permission and sends coordinates rounded to 0.1 degree to
