@@ -7,7 +7,7 @@
         get("status").classList.add("status-error");
         get("openDrawer").disabled = true;
         get("historyButton").disabled = true;
-        get("pricesButton").disabled = true; get("regionButton").disabled = true;
+        get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true;
         return;
     }
     const bucket = sb.storage.from("pantry-receipts");
@@ -683,6 +683,65 @@
         }, "checkoutStatus");
     });
 
+    let months = [];
+    const budgetKey = () => "pantry_budget_" + user.id;
+    function renderSpending() {
+        const budget = Number(get("budgetInput").value) || 0;
+        const stats = get("spendingStats"), chart = get("spendingChart");
+        stats.replaceChildren(); chart.replaceChildren();
+        if (!months.length) return;
+        const current = months[months.length - 1];
+        const totals = months.reduce((sum, m) => ({total: sum.total + m.total, tax: sum.tax + m.tax, deposit: sum.deposit + m.deposit, trips: sum.trips + m.trips}), {total: 0, tax: 0, deposit: 0, trips: 0});
+        for (const [label, value] of [["This month", money(current.total)], ["Avg / month", money(totals.total / months.length)], ["Tax paid", money(totals.tax)], ["Deposits paid", money(totals.deposit)]]) {
+            const box = $("div", "", label); box.append($("strong", "", value)); stats.append(box);
+        }
+        const width = 600, height = 220, pad = 30;
+        const max = Math.max(budget, ...months.map(m => m.total), 1);
+        const slot = (width - pad * 2) / months.length, barWidth = Math.min(40, slot * 0.7);
+        const svg = svgEl("svg", {viewBox: `0 0 ${width} ${height}`});
+        months.forEach((m, index) => {
+            const barHeight = m.total / max * (height - pad * 2), cx = pad + slot * index + slot / 2;
+            const over = budget > 0 && m.total > budget;
+            const bar = svgEl("rect", {x: cx - barWidth / 2, y: height - pad - barHeight, width: barWidth, height: barHeight, fill: over ? "#a53434" : "#176645", rx: 3});
+            bar.append(svgEl("title", {}, `${m.label}: ${money(m.total)} over ${m.trips} trip(s)`));
+            svg.append(bar, svgEl("text", {x: cx, y: height - 10, "font-size": 10, fill: "#687c70", "text-anchor": "middle"}, m.label));
+        });
+        if (budget > 0) {
+            const by = height - pad - budget / max * (height - pad * 2);
+            svg.append(svgEl("line", {x1: pad, x2: width - pad, y1: by, y2: by, stroke: "#e8ad42", "stroke-width": 2, "stroke-dasharray": "6 4"}));
+        }
+        chart.append(svg);
+        get("spendingStatus").textContent = budget > 0
+            ? (current.total > budget ? `Over budget by ${money(current.total - budget)} this month.` : `${money(budget - current.total)} left in this month's budget.`)
+            : "";
+    }
+    get("closeSpending").addEventListener("click", () => get("spendingDialog").close());
+    get("budgetInput").addEventListener("input", () => {
+        localStorage.setItem(budgetKey(), get("budgetInput").value);
+        renderSpending();
+    });
+    get("spendingButton").addEventListener("click", () => run(async () => {
+        const trips = assertResult(await sb.from("pantry_trips").select("total,tax_paid,deposit_paid,completed_at").eq("user_id", user.id).not("total", "is", null).limit(5000)) || [];
+        const byMonth = new Map();
+        for (const trip of trips) {
+            const when = new Date(trip.completed_at);
+            const key = `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, "0")}`;
+            const m = byMonth.get(key) || {key, label: when.toLocaleDateString(undefined, {month: "short"}), total: 0, tax: 0, deposit: 0, trips: 0};
+            m.total += Number(trip.total); m.tax += Number(trip.tax_paid || 0); m.deposit += Number(trip.deposit_paid || 0); m.trips++;
+            byMonth.set(key, m);
+        }
+        const now = new Date();
+        months = [];
+        for (let i = 11; i >= 0; i--) {
+            const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+            const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+            months.push(byMonth.get(key) || {key, label: d.toLocaleDateString(undefined, {month: "short"}), total: 0, tax: 0, deposit: 0, trips: 0});
+        }
+        get("budgetInput").value = localStorage.getItem(budgetKey()) || "";
+        showMessage("spendingStatus", trips.length ? "" : "No trips with a total yet. Enter the total paid when you finish a trip.");
+        get("spendingDialog").showModal();
+        renderSpending();
+    }));
     let recipes = [];
     function ingredientLines(text) {
         return String(text || "").split(/\r?\n/).map(line => line.replace(/^\s*(?:[-*•]|\[.?\])\s*/, "").trim()).filter(Boolean);
@@ -817,7 +876,7 @@
         const result = await sb.auth.getUser();
         if (result.error && result.error.name !== "AuthSessionMissingError") throw new Error(result.error.message);
         user = result.data?.user;
-        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; get("regionButton").disabled = true; return; }
+        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; return; }
         region = localStorage.getItem("pantry_region_" + user.id) || "";
         get("regionSelect").value = window.pantryPricing.regions[region] ? region : "";
         if (!get("regionSelect").value) region = "";
