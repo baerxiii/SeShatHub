@@ -4,17 +4,20 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>SeShat Pantry</title>
-    <link rel="stylesheet" href="pantry.css">
+    <link rel="stylesheet" href="pantry.css?v=20261205c">
 </head>
 <body>
 <header class="topbar">
     <button id="openDrawer" class="icon-button" type="button" aria-label="Open lists" aria-controls="drawer" aria-expanded="false">☰</button>
     <a class="brand" href="index.html">SeShat <strong>Pantry</strong></a>
-    <button id="regionButton" class="quiet-button" type="button" aria-haspopup="dialog">📍 Set region</button>
-    <button id="spendingButton" class="quiet-button" type="button">Spending</button>
-    <button id="pricesButton" class="quiet-button" type="button">Prices</button>
-    <button id="historyButton" class="quiet-button" type="button">History</button>
 </header>
+<nav class="toolbar" aria-label="Pantry tools">
+    <button id="stockButton" class="secondary" type="button" aria-haspopup="dialog">🏠 House pantry <span id="stockCount" class="count-pill"></span></button>
+    <button id="pricesButton" class="secondary" type="button">Prices</button>
+    <button id="spendingButton" class="secondary" type="button">Spending</button>
+    <button id="historyButton" class="secondary" type="button">History</button>
+    <button id="regionButton" class="secondary" type="button" aria-haspopup="dialog">📍 Set region</button>
+</nav>
 
 <dialog id="drawer" class="drawer" aria-labelledby="drawerHeading">
     <div class="drawer-header"><h2 id="drawerHeading">Your lists</h2><button id="closeDrawer" class="icon-button" type="button" aria-label="Close lists">×</button></div>
@@ -41,19 +44,6 @@
         <p>Sign in on SeShatHub to keep your lists and shopping history together on your devices.</p>
         <a class="primary link-button" href="index.html">Go to sign in</a>
     </section>
-    <section id="stockSection" class="stock" aria-labelledby="stockHeading" hidden>
-        <h2 id="stockHeading">In the house pantry <span id="stockCount"></span></h2>
-        <form id="stockForm" class="stock-form">
-            <label>Item <input id="stockName" maxlength="200" placeholder="e.g. rice" autocomplete="off" required></label>
-            <label>Qty <input id="stockQty" type="number" min="0" step="any" value="1" required></label>
-            <label>Unit <input id="stockUnit" maxlength="40" placeholder="e.g. bags"></label>
-            <button class="primary" type="submit">Add to pantry</button>
-        </form>
-        <button id="addLowItems" class="secondary" type="button" hidden></button>
-        <p class="hint">Set a low-stock level on an item (the small number box) to be told when it runs low. −1 / +1 adjust what you have.</p>
-        <p id="stockStatus" role="status" aria-live="polite"></p>
-        <div id="stockItems" class="items"></div>
-    </section>
     <section id="listView" hidden>
         <div class="list-heading">
             <div><p class="eyebrow">YOUR SHOPPING LIST</p><h1 id="listTitle"></h1><p id="listProgress" class="muted"></p></div>
@@ -65,6 +55,7 @@
             <datalist id="rememberedItems"></datalist>
             <button class="primary" type="submit">Add <span aria-hidden="true">＋</span></button>
         </form>
+        <div id="suggestions" class="suggestions" aria-label="Frequently bought" hidden></div>
         <p id="priceHint" class="hint">Press Enter to add another. Use Edit for quantity, size and pricing.</p>
         <button id="openItemDetails" class="secondary" type="button">Add with details</button>
         <button id="openRecipe" class="secondary" type="button">Add from recipe</button>
@@ -122,6 +113,21 @@
         <p id="historyStatus" role="status"></p><div id="historyList"></div>
     </div>
 </dialog>
+<dialog id="stockDialog" aria-labelledby="stockHeading">
+    <div class="dialog-body stock">
+        <div class="dialog-heading"><h2 id="stockHeading">In the house pantry</h2><button id="closeStock" class="icon-button" type="button" aria-label="Close house pantry">×</button></div>
+        <form id="stockForm" class="stock-form">
+            <label>Item <input id="stockName" maxlength="200" placeholder="e.g. rice" autocomplete="off" required></label>
+            <label>Qty <input id="stockQty" type="number" min="0" step="any" value="1" required></label>
+            <label>Unit <input id="stockUnit" maxlength="40" placeholder="e.g. bags"></label>
+            <button class="primary" type="submit">Add to pantry</button>
+        </form>
+        <button id="addLowItems" class="secondary" type="button" hidden></button>
+        <p class="hint">Set a low-stock level on an item (the small number box) to be told when it runs low. −1 / +1 adjust what you have.</p>
+        <p id="stockStatus" role="status" aria-live="polite"></p>
+        <div id="stockItems" class="items"></div>
+    </div>
+</dialog>
 <dialog id="regionDialog" aria-labelledby="regionHeading">
     <div class="dialog-body">
         <div class="dialog-heading"><h2 id="regionHeading">Shopping region</h2><button id="closeRegion" class="icon-button" type="button" aria-label="Close region">×</button></div>
@@ -168,7 +174,7 @@
 </dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="seshat-core.js"></script>
-<script src="pantry-pricing.js"></script>
-<script src="pantry.js"></script>
+<script src="pantry-pricing.js?v=20261205c"></script>
+<script src="pantry.js?v=20261205c"></script>
 </body>
 </html>
