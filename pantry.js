@@ -146,8 +146,20 @@
             const icon = $("span", "stock-card-icon", "🥫");
             icon.setAttribute("aria-hidden", "true");
             const name = $("div", "stock-card-name", entry.name);
-            name.append($("span", "stock-card-quantity", `${entry.quantity} ${entry.unit || ""}`.trim()));
+            if (entry.unit) name.append($("span", "stock-card-quantity", entry.unit));
             if (isLow(entry)) name.append($("span", "low-badge", "Running low"));
+            const quantity = $("input", "stock-quantity-input");
+            quantity.type = "number"; quantity.min = "0"; quantity.step = "any"; quantity.required = true; quantity.value = entry.quantity;
+            quantity.setAttribute("aria-label", "Quantity on hand for " + entry.name);
+            quantity.addEventListener("change", () => {
+                const value = quantity.valueAsNumber;
+                if (!Number.isFinite(value) || value < 0) {
+                    quantity.value = entry.quantity;
+                    showMessage("stockStatus", "Enter a non-negative quantity.", true);
+                    return;
+                }
+                run(() => changeStock(entry, {quantity: value}), "stockStatus");
+            });
             const use = $("button", "quiet-button", "−1");
             use.type = "button";
             use.classList.add("stock-step");
@@ -160,12 +172,16 @@
             more.setAttribute("aria-label", "Add one " + entry.name);
             more.addEventListener("click", () => run(() => changeStock(entry, {quantity: Number(entry.quantity) + 1}), "stockStatus"));
             const min = $("input", "min-input");
-            min.type = "number"; min.min = "0"; min.step = "any"; min.value = entry.min_quantity;
+            min.type = "number"; min.min = "0"; min.step = "any"; min.required = true; min.value = entry.min_quantity;
             min.title = "Low-stock level";
             min.setAttribute("aria-label", "Low-stock level for " + entry.name);
             min.addEventListener("change", () => {
-                const value = Number(min.value);
-                if (!Number.isFinite(value) || value < 0) { min.value = entry.min_quantity; return; }
+                const value = min.valueAsNumber;
+                if (!Number.isFinite(value) || value < 0) {
+                    min.value = entry.min_quantity;
+                    showMessage("stockStatus", "Enter a non-negative low-stock level.", true);
+                    return;
+                }
                 run(() => changeStock(entry, {min_quantity: value}), "stockStatus");
             });
             const add = $("button", isLow(entry) ? "primary" : "secondary", "Add to list");
@@ -191,12 +207,16 @@
                 }, "stockStatus");
             });
             const controls = $("div", "stock-card-controls");
+            const levels = $("div", "stock-card-levels");
+            const quantityLabel = $("label", "stock-level-label", "On hand");
+            quantityLabel.append(quantity);
             const stepControls = $("div", "stock-step-controls");
             stepControls.append(use, more);
-            const lowLabel = $("label", "stock-min-label", "Low at");
+            const lowLabel = $("label", "stock-level-label", "Low at");
             lowLabel.append(min);
-            controls.append(stepControls, lowLabel, add, remove);
-            row.append(icon, name, controls);
+            levels.append(quantityLabel, lowLabel);
+            controls.append(stepControls, add, remove);
+            row.append(icon, name, levels, controls);
             box.append(row);
         }
         if (!stock.length) {

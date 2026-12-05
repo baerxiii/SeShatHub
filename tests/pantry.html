@@ -90,7 +90,7 @@ async function run() {
     };
     const frame = document.createElement("iframe");
     document.body.append(frame);
-    frame.srcdoc = source.replace(
+    frame.srcdoc = source.replace("<head>", '<head><base href="../">').replace(
         /<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/@supabase\/supabase-js@2"><\/script>\s*<script src="seshat-core\.js"><\/script>\s*<script src="pantry-pricing\.js[^"]*"><\/script>\s*<script src="pantry\.js[^"]*"><\/script>/,
         '<script>(' + setup.toString() + ')();<\/script><script>' + pricing + '<\/script><script>' + js + '<\/script>'
     );
@@ -101,6 +101,34 @@ async function run() {
     get("stockButton").click();
     await wait(() => !get("stockPage").hidden,"house pantry page opens");
     check(get("listView").hidden && get("stockItems").querySelector(".stock-card"),"pantry page shows stocked items instead of the shopping list");
+    let quantity = get("stockItems").querySelector('[aria-label="Quantity on hand for Rice"]');
+    let minimum = get("stockItems").querySelector('[aria-label="Low-stock level for Rice"]');
+    minimum.value = "0.5";
+    minimum.dispatchEvent(new win.Event("change"));
+    await wait(() => win.rows.pantry_stock[0].min_quantity === 0.5 && get("stockLowCount").textContent === "0","fractional low-stock threshold saved");
+    quantity = get("stockItems").querySelector('[aria-label="Quantity on hand for Rice"]');
+    quantity.value = "0.5";
+    quantity.dispatchEvent(new win.Event("change"));
+    await wait(() => win.rows.pantry_stock[0].quantity === 0.5 && get("stockLowCount").textContent === "1","fractional quantity triggers low stock");
+    check(get("stockItems").textContent.includes("Running low"),"low-stock badge shown at fractional threshold");
+    quantity = get("stockItems").querySelector('[aria-label="Quantity on hand for Rice"]');
+    quantity.value = "0.75";
+    quantity.dispatchEvent(new win.Event("change"));
+    await wait(() => win.rows.pantry_stock[0].quantity === 0.75 && get("stockLowCount").textContent === "0","quantity above threshold clears low-stock alert");
+    quantity = get("stockItems").querySelector('[aria-label="Quantity on hand for Rice"]');
+    quantity.value = "";
+    quantity.dispatchEvent(new win.Event("change"));
+    check(win.rows.pantry_stock[0].quantity === 0.75 && quantity.value === "0.75" && get("stockStatus").textContent.includes("non-negative"),"empty quantity is rejected");
+    minimum = get("stockItems").querySelector('[aria-label="Low-stock level for Rice"]');
+    minimum.value = "-0.5";
+    minimum.dispatchEvent(new win.Event("change"));
+    check(win.rows.pantry_stock[0].min_quantity === 0.5 && minimum.value === "0.5","negative low-stock threshold is rejected");
+    for (const width of [320, 768, 1200]) {
+        frame.style.width = width + "px";
+        const card = get("stockItems").querySelector(".stock-card");
+        check(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth,`no page overflow at ${width}px`);
+        check(card.scrollWidth <= card.clientWidth,`pantry controls fit at ${width}px`);
+    }
     get("stockItems").querySelector('[aria-label="Use one Rice"]').click();
     await wait(() => win.rows.pantry_stock[0].quantity === 0,"use stock quantity");
     get("stockName").value = "Oats";
