@@ -256,6 +256,17 @@ async function run() {
     await wait(() => win.rows.pantry_items.some(item => item.name === "cola"),"add beverage without container details");
     check(get("estimateWarning").textContent.includes("may need a container count"),"missing beverage container count explained");
     check(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth,"narrow screen has no horizontal page overflow");
+    while (win.rows.pantry_lists.length) {
+        const count = win.rows.pantry_lists.length;
+        get("deleteList").click();
+        await wait(() => win.rows.pantry_lists.length < count,"list deleted");
+    }
+    await wait(() => win.rows.pantry_lists.length === 0 && !get("noLists").hidden,"all lists deleted");
+    get("stockButton").click();
+    await wait(() => !get("stockPage").hidden && !get("addLowItems").hidden,"low stock shown without a list");
+    check(!get("addLowItems").disabled,"restock button is usable without a list");
+    get("addLowItems").click();
+    await wait(() => win.rows.pantry_lists.length === 1 && win.rows.pantry_items.some(item => item.list_id === win.rows.pantry_lists[0].id && item.name === "Rice"),"restock creates a list and adds the item");
     document.getElementById("result").textContent = "Pantry tests passed.";
 }
 run().catch(error => { console.error(error); document.getElementById("result").textContent = "Pantry tests failed: " + error.message; });

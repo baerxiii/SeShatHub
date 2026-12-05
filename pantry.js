@@ -123,6 +123,12 @@
     }
     const isLow = entry => Number(entry.min_quantity) > 0 && Number(entry.quantity) <= Number(entry.min_quantity);
     const onList = entry => items.some(item => !item.checked && item.name.trim().toLowerCase() === entry.name.trim().toLowerCase());
+    async function ensureActiveList() {
+        if (activeId) return;
+        assertResult(await sb.from("pantry_lists").insert({user_id: user.id, name: "Shopping list"}));
+        await loadLists();
+        if (!activeId) throw new Error("Could not create a shopping list. Please try again.");
+    }
     async function addStockToList(entry) {
         const defaults = itemDefaults(entry.name);
         assertResult(await sb.from("pantry_items").insert({user_id: user.id, list_id: activeId, name: entry.name, ...defaults, unit: entry.unit || defaults.unit || ""}));
@@ -139,7 +145,6 @@
         get("stockSummaryCount").textContent = String(stock.length);
         get("stockLowCount").textContent = String(stock.filter(isLow).length);
         get("addLowItems").hidden = !low.length;
-        get("addLowItems").disabled = !activeId;
         get("addLowItems").textContent = `Add ${low.length} low item${low.length === 1 ? "" : "s"} to list`;
         for (const entry of stock) {
             const row = $("article", "stock-card" + (isLow(entry) ? " stock-card-low" : ""));
@@ -187,11 +192,10 @@
             const add = $("button", isLow(entry) ? "primary" : "secondary", "Add to list");
             add.type = "button";
             add.classList.add("stock-card-add");
-            add.disabled = !activeId;
-            add.title = activeId ? "" : "Create a list first";
-            add.setAttribute("aria-label", `Add ${entry.name} to ${activeList()?.name || "list"}`);
+            add.setAttribute("aria-label", `Add ${entry.name} to ${activeList()?.name || "your shopping list"}`);
             add.addEventListener("click", () => run(async () => {
                 if (onList(entry)) { showMessage("stockStatus", `${entry.name} is already on your list.`); return; }
+                await ensureActiveList();
                 await addStockToList(entry);
                 await loadItems();
                 showMessage("stockStatus", `Added ${entry.name} to ${activeList().name}.`);
@@ -227,6 +231,7 @@
     }
     get("addLowItems").addEventListener("click", () => run(async () => {
         const low = stock.filter(entry => isLow(entry) && !onList(entry));
+        await ensureActiveList();
         for (const entry of low) await addStockToList(entry);
         await loadItems();
         showMessage("stockStatus", `Added ${low.length} low item${low.length === 1 ? "" : "s"} to ${activeList().name}.`);
