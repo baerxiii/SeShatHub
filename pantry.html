@@ -10,7 +10,7 @@
     <link rel="icon" href="pantry-icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="pantry-apple-touch-icon.png">
     <title>SeShat Pantry</title>
-    <link rel="stylesheet" href="pantry.css?v=20261206b">
+    <link rel="stylesheet" href="pantry.css?v=20261206c">
 </head>
 <body>
 <header class="topbar">
@@ -18,6 +18,7 @@
     <a class="brand" href="index.html">SeShat <strong>Pantry</strong></a>
 </header>
 <nav class="toolbar" aria-label="Pantry tools">
+    <button id="householdButton" class="secondary" type="button" aria-haspopup="dialog">Household</button>
     <button id="stockButton" class="secondary" type="button">🏠 House pantry <span id="stockCount" class="count-pill"></span></button>
     <button id="pricesButton" class="secondary" type="button">Prices</button>
     <button id="spendingButton" class="secondary" type="button">Spending</button>
@@ -45,6 +46,12 @@
 
 <main class="shell">
     <p id="status" role="status" aria-live="polite"></p>
+    <div id="workspaceControls" class="workspace-controls" hidden>
+        <span id="workspaceLabel"></span>
+        <button id="personalWorkspace" class="secondary" type="button">Personal</button>
+        <button id="householdWorkspace" class="secondary" type="button">Household</button>
+        <button id="refreshWorkspace" class="quiet-button" type="button">Refresh</button>
+    </div>
     <section id="signedOut" class="empty" hidden>
         <h1>Make room for easier shopping.</h1>
         <p>Sign in on SeShatHub to keep your lists and shopping history together on your devices.</p>
@@ -93,6 +100,7 @@
         <button id="openItemDetails" class="secondary" type="button">Add with details</button>
         <button id="openRecipe" class="secondary" type="button">Add from food recipe</button>
         <button id="openHouseholdRecipe" class="secondary" type="button">Add from household recipe</button>
+        <button id="moveList" class="secondary" type="button" hidden>Move list to household</button>
         <section class="estimate" aria-labelledby="estimateTitle"><h2 id="estimateTitle">Estimated total <strong id="estimateTotal">$0.00</strong></h2><p id="estimateBreakdown"></p><p id="estimateWarning" class="hint"></p></section>
         <section class="items-section"><h2>Need <span id="needCount"></span></h2><div id="neededItems" class="items"></div></section>
         <section class="items-section"><h2>In your cart <span id="checkedCount"></span></h2><div id="checkedItems" class="items"></div></section>
@@ -148,6 +156,30 @@
         <p id="editStatus" role="status"></p>
         <button id="saveItemDetails" class="primary" type="submit">Save changes</button>
     </form>
+</dialog>
+
+<dialog id="householdDialog" aria-labelledby="householdHeading">
+    <div class="dialog-body">
+        <div class="dialog-heading"><h2 id="householdHeading">Shared household</h2><button id="closeHousehold" class="icon-button" type="button" aria-label="Close">×</button></div>
+        <p class="hint">Personal and household data are separate. Members can edit shared entries and lists. Only the owner can move them back to personal.</p>
+        <div id="householdInvitations"></div>
+        <form id="createHouseholdForm" hidden>
+            <label>Household name <input id="householdName" maxlength="120" required></label>
+            <button class="primary" type="submit">Create household</button>
+        </form>
+        <section id="householdMembers" hidden>
+            <h3 id="householdTitle"></h3>
+            <div id="householdPeople"></div>
+            <form id="inviteHouseholdForm">
+                <label>Member’s account email <input id="inviteEmail" type="email" maxlength="254" required></label>
+                <button class="secondary" type="submit">Prepare invitation</button>
+            </form>
+            <p class="hint">Invitations appear after the recipient signs in with an existing confirmed SeShat account. Use the email link to send your invitation from your own email app.</p>
+            <div id="sentInvitations"></div>
+            <button id="leaveHousehold" class="quiet-button danger" type="button" hidden>Leave household</button>
+        </section>
+        <p id="householdStatus" role="status" aria-live="polite"></p>
+    </div>
 </dialog>
 
 <dialog id="appearanceDialog" aria-labelledby="appearanceHeading">
@@ -243,6 +275,6 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="seshat-core.js"></script>
 <script src="pantry-pricing.js?v=20261205h"></script>
-<script src="pantry.js?v=20261206b"></script>
+<script src="pantry.js?v=20261206c"></script>
 </body>
 </html>

@@ -77,6 +77,7 @@ Deno.serve(
         try {
           let title: string | null = null;
           let itemIsCurrent = false;
+          let notificationUrl = reminder.url;
           if (reminder.item_type === "task") {
             const { data: task, error } = await supabase
               .from("tasks")
@@ -111,14 +112,27 @@ Deno.serve(
           } else if (reminder.item_type === "pantry") {
             const { data: batch, error } = await supabase
               .from("pantry_stock")
-              .select("name,quantity,best_before")
+              .select("*")
               .eq("id", reminder.item_id)
-              .eq("user_id", reminder.user_id)
               .maybeSingle();
             if (error) throw error;
+            let allowed = batch?.user_id === reminder.user_id;
+            if (batch?.household_id) {
+              const { data: membership, error: memberError } = await supabase
+                .from("pantry_household_members")
+                .select("user_id")
+                .eq("household_id", batch.household_id)
+                .eq("user_id", reminder.user_id)
+                .maybeSingle();
+              if (memberError) throw memberError;
+              allowed = Boolean(membership);
+            }
+            notificationUrl = batch?.household_id
+              ? `pantry.html?workspace=household&household=${encodeURIComponent(batch.household_id)}#stock`
+              : "pantry.html?workspace=personal#stock";
             title = batch?.name || null;
             itemIsCurrent = Boolean(
-              batch && Number(batch.quantity) > 0 &&
+              batch && allowed && Number(batch.quantity) > 0 &&
                 batch.best_before === reminder.due_on &&
                 reminder.due_time.slice(0, 5) === "23:59",
             );
@@ -154,7 +168,7 @@ Deno.serve(
               : reminder.item_type === "event"
               ? "Your event is coming up."
               : `Best before ${reminder.due_on}.`,
-            url: reminder.url,
+            url: notificationUrl,
             tag: `${reminder.item_type}-${reminder.item_id}-${reminder.due_at}`,
           });
           let accepted = 0;

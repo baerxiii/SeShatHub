@@ -9,7 +9,11 @@ async function run() {
     const setup = function () {
         window.confirm = () => true;
         localStorage.removeItem("pantry_region_user");
+        localStorage.removeItem("pantry_workspace_user");
         sessionStorage.removeItem("seshat_pantry_pending_trip_user");
+        sessionStorage.removeItem("seshat_pantry_pending_scope_user");
+        window.household = null;
+        window.invites = [];
         window.locationRequests = [];
         window.permissionRequests = 0;
         Object.defineProperty(navigator, "geolocation", {value:{
@@ -56,10 +60,18 @@ async function run() {
                     update:v => {op = "update"; value = v; return query;},
                     delete:() => {op = "delete"; return query;},
                     eq:(key,v) => {filters.push([key,v]); return query;},
+                    is:(key,v) => {filters.push([key,v]); return query;},
+                    limit:() => query,
+                    not:(key, operator, v) => { filters.push([key, v, true]); return query; },
                     order:() => query,
                     then:(resolve,reject) => {
                         const rows = window.rows[table];
-                        const matches = rows.filter(row => filters.every(([key,v]) => row[key] === v));
+                        const matches = rows.filter(row => filters.every(([key,v,not]) => {
+                            const actual = key.startsWith("pantry_trips.")
+                                ? window.rows.pantry_trips.find(trip => trip.id === row.trip_id)?.[key.slice(13)]
+                                : row[key];
+                            return not ? (actual ?? null) !== v : (actual ?? null) === v;
+                        }));
                         if (table === "pantry_stock" && op === "insert" && window.failStockInsert) {
                             return Promise.resolve({data:null,error:{message:"Unable to save pantry item"}}).then(resolve,reject);
                         }
@@ -86,6 +98,18 @@ async function run() {
                 return query;
             },
             rpc:async (name, payload) => {
+                if (name === "pantry_my_household") return {data:window.household ? [window.household] : [],error:null};
+                if (name === "pantry_pending_invitations") return {data:[],error:null};
+                if (name === "pantry_household_people") return {data:[{user_id:"user",email:"owner@example.test",is_owner:true}],error:null};
+                if (name === "pantry_sent_invitations") return {data:window.invites,error:null};
+                if (name === "pantry_create_household") {
+                    window.household = {id:"home-1",owner_id:"user",name:payload.p_name};
+                    return {data:"home-1",error:null};
+                }
+                if (name === "pantry_invite_household") {
+                    window.invites.push({id:"invite-1",email:payload.p_email});
+                    return {data:null,error:null};
+                }
                 window.calls.push(JSON.parse(JSON.stringify(payload)));
                 if (!window.rows.pantry_trips.some(row => row.id === payload.p_trip_id)) {
                     window.rows.pantry_trips.push({id:payload.p_trip_id,user_id:"user",list_name:"Weekly",total:payload.p_total,receipt_path:payload.p_receipt_path,completed_at:new Date().toISOString()});
@@ -444,6 +468,37 @@ async function run() {
     check(!get("addLowItems").disabled,"restock button is usable without a list");
     get("addLowItems").click();
     await wait(() => win.rows.pantry_lists.length === 1 && win.rows.pantry_items.some(item => item.list_id === win.rows.pantry_lists[0].id && item.name === "Rice"),"restock creates a list and adds the item");
+    get("backToList").click();
+    await wait(() => !get("listView").hidden,"back to list for household setup");
+    get("householdButton").click();
+    await wait(() => get("householdDialog").open && !get("createHouseholdForm").hidden,"household dialog opens");
+    get("householdName").value = "Our home";
+    get("createHouseholdForm").requestSubmit();
+    await wait(() => !get("householdMembers").hidden,"household created");
+    check(get("workspaceLabel").textContent.includes("Our home"),"new household workspace selected");
+    get("inviteEmail").value = "member@example.test";
+    get("inviteHouseholdForm").requestSubmit();
+    await wait(() => get("householdStatus").querySelector("a"),"email draft prepared");
+    check(get("householdStatus").querySelector("a").href.startsWith("mailto:member%40example.test"),"invitation opens the user's email app");
+    get("closeHousehold").click();
+    get("personalWorkspace").click();
+    await wait(() => !get("listView").hidden && get("workspaceLabel").textContent === "Personal pantry","personal workspace restored");
+    get("moveList").click();
+    await wait(() => win.rows.pantry_lists[0].household_id === "home-1" && !get("noLists").hidden,"personal list moved to household");
+    get("householdWorkspace").click();
+    await wait(() => !get("listView").hidden && get("listTitle").textContent === "Shopping list","shared list displayed");
+    check(get("neededItems").textContent.includes("Rice"),"shared list retains its items");
+    get("moveList").click();
+    await wait(() => win.rows.pantry_lists[0].household_id === null && !get("noLists").hidden,"owner moved list back to personal");
+    get("personalWorkspace").click();
+    await wait(() => !get("listView").hidden,"personal list restored");
+    get("stockButton").click();
+    await wait(() => !get("stockPage").hidden,"open personal stock");
+    const riceCard = [...get("stockItems").querySelectorAll(".stock-card")].find(card => card.querySelector(".stock-card-name").textContent.startsWith("Rice"));
+    [...riceCard.querySelectorAll("button")].find(button => button.textContent === "Move to household").click();
+    await wait(() => win.rows.pantry_stock[0].household_id === "home-1","stock moved to household");
+    get("householdWorkspace").click();
+    await wait(() => get("stockItems").textContent.includes("Rice"),"shared stock displayed");
     document.getElementById("result").textContent = "Pantry tests passed.";
 }
 run().catch(error => { console.error(error); document.getElementById("result").textContent = "Pantry tests failed: " + error.message; });

@@ -127,6 +127,33 @@ The photo can also be saved without scanning. The site and cloud data require
 an internet connection, and the scanner supports JPEG, PNG, and WebP images
 up to 10 MB. No Gemini key or Edge Function is needed.
 
+### Shared household
+
+Deploy the updated `send-reminders` function first, then apply
+`supabase/migrations/20261206020000_pantry_households.sql` after all earlier
+Pantry and push migrations. Open **Household** in Pantry to create a household
+or accept an invitation. Each account can belong to one household at a time.
+The owner can invite by email, cancel invitations and remove members; members
+can leave. Invites are visible after signing in with a matching confirmed email.
+The invitation button prepares an email in your own email app; it does not send
+email automatically. Invitations can also be declined.
+
+Use **Personal** and **Household** to switch workspaces. Existing data remains
+personal until you move individual pantry entries or whole lists. Household
+members can edit shared entries, lists, and purchases; only the owner can move
+shared entries or lists back to personal. Leaving or removal immediately
+revokes database access to shared data; it does not copy that data into the
+departing member's personal pantry. Previously issued signed links remain
+usable until they expire (up to five minutes for item photos or one minute
+for receipts), and members retain access to files they uploaded themselves.
+
+Shared checkouts create household stock and shared trip history. Recipe
+collections, price memory and deposit overrides remain personal. Household
+views refresh periodically when no form or dialog is being edited; use
+**Refresh** for an immediate update. Best-before reminders go to all current
+members with notifications enabled, subject to the push setup below. The
+batch's saved time zone determines reminder timing.
+
 ## Browser push reminders
 
 The Hub uses standard Web Push, not OneSignal. Each authenticated user can

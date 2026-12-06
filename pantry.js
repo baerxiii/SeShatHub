@@ -7,7 +7,7 @@
         get("status").classList.add("status-error");
         get("openDrawer").disabled = true;
         get("historyButton").disabled = true;
-        get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; get("stockButton").disabled = true;
+        get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; get("stockButton").disabled = true; get("householdButton").disabled = true;
         return;
     }
     const bucket = sb.storage.from("pantry-receipts");
@@ -18,9 +18,11 @@
         if (text !== undefined) el.textContent = text;
         return el;
     };
-    let user, lists = [], items = [], priceMemory = [], frequent = [], stock = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false, taxOverride = false;
+    let user, household = null, householdsReady = false, shared = false;
+    let lists = [], items = [], priceMemory = [], frequent = [], stock = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false, taxOverride = false;
     let checkoutId = null, checkoutListId = null, checkoutIds = [], uploadedPath = null, pendingSave = null;
     const pendingKey = () => "seshat_pantry_pending_trip_" + user.id;
+    const pendingScopeKey = () => "seshat_pantry_pending_scope_" + user.id;
 
     function renderPage() {
         const showStock = Boolean(user) && location.hash === "#stock";
@@ -52,6 +54,178 @@
         } finally { busy = false; }
     }
     const activeList = () => lists.find(list => list.id === activeId);
+    const dataOwner = () => shared ? household.owner_id : user.id;
+    function scopeQuery(query, prefix = "") {
+        if (!householdsReady) return query;
+        const field = prefix + "household_id";
+        return shared ? query.eq(field, household.id) : query.is(field, null);
+    }
+    const scopeFields = () => shared ? {user_id: dataOwner(), household_id: household.id} : {user_id: user.id};
+    function renderWorkspace() {
+        get("workspaceControls").hidden = !household;
+        get("workspaceLabel").textContent = shared ? household?.name + " household" : "Personal pantry";
+        get("personalWorkspace").setAttribute("aria-pressed", String(!shared));
+        get("householdWorkspace").setAttribute("aria-pressed", String(shared));
+        get("moveList").hidden = !household || !activeId || (shared && household.owner_id !== user.id);
+        get("moveList").textContent = shared ? "Move list to personal" : "Move list to household";
+    }
+    async function loadHousehold() {
+        const result = await sb.rpc("pantry_my_household");
+        if (result.error) {
+            if (["PGRST202", "42883"].includes(result.error.code)) {
+                householdsReady = false; household = null; shared = false;
+                return;
+            }
+            assertResult(result);
+        }
+        householdsReady = true;
+        household = result.data?.[0] || null;
+        if (!household) shared = false;
+        renderWorkspace();
+    }
+    async function refreshWorkspace() {
+        await loadLists();
+        await loadStock();
+        await loadFrequent();
+        renderWorkspace();
+    }
+    async function switchWorkspace(next) {
+        if (pendingSave) throw new Error("Finish retrying the pending checkout before switching workspaces.");
+        if (next && !household) throw new Error("Join or create a household first.");
+        shared = next;
+        localStorage.setItem("pantry_workspace_" + user.id, shared ? household.id : "personal");
+        activeId = null;
+        await refreshWorkspace();
+    }
+    get("personalWorkspace").addEventListener("click", () => run(() => switchWorkspace(false)));
+    get("householdWorkspace").addEventListener("click", () => run(() => switchWorkspace(true)));
+    get("refreshWorkspace").addEventListener("click", () => run(refreshWorkspace));
+
+    async function renderHousehold() {
+        const invitations = assertResult(await sb.rpc("pantry_pending_invitations")) || [];
+        const box = get("householdInvitations");
+        box.replaceChildren();
+        for (const invite of invitations) {
+            const row = $("div", "household-row");
+            row.append($("span", "", `Invitation to ${invite.household_name} from ${invite.owner_email}`));
+            const accept = $("button", "secondary", "Accept");
+            accept.type = "button"; accept.disabled = !!household;
+            accept.addEventListener("click", () => run(async () => {
+                assertResult(await sb.rpc("pantry_respond_invitation", {p_invitation: invite.id, p_accept: true}));
+                await loadHousehold();
+                await switchWorkspace(true);
+                await renderHousehold();
+                showMessage("householdStatus", "Joined the household. Your personal data remains private.");
+            }, "householdStatus"));
+            const decline = $("button", "quiet-button", "Decline");
+            decline.type = "button";
+            decline.addEventListener("click", () => run(async () => {
+                assertResult(await sb.rpc("pantry_respond_invitation", {p_invitation: invite.id, p_accept: false}));
+                await renderHousehold();
+            }, "householdStatus"));
+            row.append(accept, decline); box.append(row);
+        }
+        get("createHouseholdForm").hidden = !!household;
+        get("householdMembers").hidden = !household;
+        if (!household) return;
+        get("householdTitle").textContent = household.name;
+        const owner = household.owner_id === user.id;
+        get("inviteHouseholdForm").hidden = !owner;
+        get("leaveHousehold").hidden = owner;
+        const people = assertResult(await sb.rpc("pantry_household_people", {p_household: household.id})) || [];
+        const peopleBox = get("householdPeople"); peopleBox.replaceChildren();
+        for (const person of people) {
+            const row = $("div", "household-row");
+            row.append($("span", "", person.email + (person.is_owner ? " (owner)" : "")));
+            if (owner && !person.is_owner) {
+                const remove = $("button", "quiet-button danger", "Remove");
+                remove.type = "button";
+                remove.addEventListener("click", () => {
+                    if (!window.confirm(`Remove ${person.email} from the household? They will lose access to shared data.`)) return;
+                    run(async () => {
+                        assertResult(await sb.rpc("pantry_remove_member", {p_household: household.id, p_user: person.user_id}));
+                        await renderHousehold();
+                    }, "householdStatus");
+                });
+                row.append(remove);
+            }
+            peopleBox.append(row);
+        }
+        const sent = get("sentInvitations"); sent.replaceChildren();
+        if (owner) {
+            const pending = assertResult(await sb.rpc("pantry_sent_invitations", {p_household: household.id})) || [];
+            for (const invitation of pending) {
+                const row = $("div", "household-row");
+                row.append($("span", "", `Pending: ${invitation.email}`));
+                const cancel = $("button", "quiet-button", "Cancel");
+                cancel.type = "button";
+                cancel.addEventListener("click", () => run(async () => {
+                    assertResult(await sb.rpc("pantry_cancel_invitation", {p_invitation: invitation.id}));
+                    await renderHousehold();
+                }, "householdStatus"));
+                row.append(cancel); sent.append(row);
+            }
+        }
+    }
+    get("householdButton").addEventListener("click", () => run(async () => {
+        get("householdDialog").showModal();
+        if (!householdsReady) throw new Error("Apply the pantry household migration in Supabase first.");
+        const wasShared = shared;
+        await loadHousehold();
+        if (wasShared && !shared) {
+            activeId = null;
+            await refreshWorkspace();
+            showMessage("status", "You no longer have access to the household. Showing your personal pantry.", true);
+        }
+        await renderHousehold();
+    }, "householdStatus"));
+    get("closeHousehold").addEventListener("click", () => get("householdDialog").close());
+    get("createHouseholdForm").addEventListener("submit", event => {
+        event.preventDefault();
+        run(async () => {
+            assertResult(await sb.rpc("pantry_create_household", {p_name: get("householdName").value.trim()}));
+            await loadHousehold();
+            await switchWorkspace(true);
+            await renderHousehold();
+            showMessage("householdStatus", "Household created. Move personal entries and lists when you are ready.");
+        }, "householdStatus");
+    });
+    get("inviteHouseholdForm").addEventListener("submit", event => {
+        event.preventDefault();
+        run(async () => {
+            const email = get("inviteEmail").value.trim();
+            assertResult(await sb.rpc("pantry_invite_household", {p_household: household.id, p_email: email}));
+            await renderHousehold();
+            const app = new URL("pantry.html", document.baseURI);
+            const body = `You are invited to join my SeShat Pantry household. Sign in with ${email}, open Pantry, and accept the invitation: ${app.href}`;
+            const link = $("a", "secondary link-button", "Open email app to send invitation");
+            link.href = "mailto:" + encodeURIComponent(email) + "?subject=" + encodeURIComponent("SeShat Pantry invitation") + "&body=" + encodeURIComponent(body);
+            get("householdStatus").replaceChildren(document.createTextNode("Invitation saved. A confirmed matching account can accept it. "), link);
+        }, "householdStatus");
+    });
+    get("leaveHousehold").addEventListener("click", () => {
+        if (!window.confirm("Leave this household? You will lose access to its shared data.")) return;
+        run(async () => {
+            assertResult(await sb.rpc("pantry_remove_member", {p_household: household.id, p_user: user.id}));
+            shared = false;
+            await loadHousehold();
+            await switchWorkspace(false);
+            await renderHousehold();
+            showMessage("householdStatus", "You left the household.");
+        }, "householdStatus");
+    });
+    async function moveEntry(table, entry) {
+        if (!household) throw new Error("Join or create a household first.");
+        if (shared && household.owner_id !== user.id) throw new Error("Only the household owner can move shared data to personal.");
+        const destination = shared ? "personal" : "household";
+        if (!window.confirm(`Move "${entry.name}" to ${destination}?`)) return;
+        const fields = shared ? {user_id: user.id, household_id: null} : {user_id: household.owner_id, household_id: household.id};
+        const rows = assertResult(await sb.from(table).update(fields).eq("id", entry.id).eq("user_id", dataOwner()).select("id"));
+        if (!rows?.length) throw new Error("The entry could not be moved. Refresh and try again.");
+        if (table === "pantry_lists") await loadLists(null);
+        else await loadStock();
+    }
+    get("moveList").addEventListener("click", () => run(() => moveEntry("pantry_lists", activeList())));
 
     function itemEmoji(name) {
         const text = String(name || "").toLowerCase();
@@ -86,8 +260,8 @@
             image.addEventListener("load", () => icon.replaceChildren(image));
             image.src = url;
         };
-        if (typeof appearance.photo_path === "string" && appearance.photo_path.startsWith(user.id + "/")) {
-            photoBucket.createSignedUrl(appearance.photo_path, 3600).then(result => {
+        if (typeof appearance.photo_path === "string") {
+            photoBucket.createSignedUrl(appearance.photo_path, 300).then(result => {
                 if (result.error) { console.error("Pantry item photo:", result.error); return; }
                 showImage(result.data?.signedUrl);
             }).catch(error => console.error("Pantry item photo:", error));
@@ -280,7 +454,7 @@
                     appearance.photo_path = path;
                     delete appearance.image_url;
                 }
-                const result = await sb.from(target.table).update({appearance}).eq("user_id", user.id).eq("id", target.id);
+                const result = await sb.from(target.table).update({appearance}).eq("user_id", dataOwner()).eq("id", target.id);
                 if (result.error) {
                     if (file) throw new Error("The photo uploaded, but the item update could not be confirmed. Reload to check; the photo remains in private storage. " + (result.error.message || ""));
                     if (["PGRST204", "42703"].includes(result.error.code)) throw new Error("Apply the pantry item appearance migration in Supabase before saving.");
@@ -317,14 +491,14 @@
     document.querySelector(".close-edit").addEventListener("click", () => get("editDialog").close());
 
     async function loadLists(preferredId = activeId) {
-        lists = assertResult(await sb.from("pantry_lists").select("*").eq("user_id", user.id).order("created_at")) || [];
+        lists = assertResult(await scopeQuery(sb.from("pantry_lists").select("*").eq("user_id", dataOwner()).order("created_at"))) || [];
         activeId = lists.some(list => list.id === preferredId) ? preferredId : (lists[0]?.id || null);
         renderLists();
         await loadItems();
     }
     async function loadItems() {
         items = activeId
-            ? assertResult(await sb.from("pantry_items").select("*").eq("user_id", user.id).eq("list_id", activeId).order("created_at")) || []
+            ? assertResult(await sb.from("pantry_items").select("*").eq("user_id", dataOwner()).eq("list_id", activeId).order("created_at")) || []
             : [];
         renderItems();
     }
@@ -335,7 +509,8 @@
         }));
     }
     async function loadFrequent() {
-        const rows = assertResult(await sb.from("pantry_trip_items").select("name").eq("user_id", user.id).limit(3000)) || [];
+        const query = sb.from("pantry_trip_items").select(householdsReady ? "name,pantry_trips!inner(household_id)" : "name").eq("user_id", dataOwner()).limit(3000);
+        const rows = assertResult(await scopeQuery(query, "pantry_trips.")) || [];
         const counts = new Map();
         for (const row of rows) {
             const key = row.name.trim().toLowerCase();
@@ -361,14 +536,14 @@
             const button = $("button", "", "+ " + entry.name);
             button.type = "button";
             button.addEventListener("click", () => run(async () => {
-                assertResult(await sb.from("pantry_items").insert({user_id: user.id, list_id: activeId, name: entry.name, ...itemDefaults(entry.name)}));
+                assertResult(await sb.from("pantry_items").insert({user_id: dataOwner(), list_id: activeId, name: entry.name, ...itemDefaults(entry.name)}));
                 await loadItems();
             }));
             box.append(button);
         }
     }
     async function loadStock() {
-        stock = assertResult(await sb.from("pantry_stock").select("*").eq("user_id", user.id).order("created_at")) || [];
+        stock = assertResult(await scopeQuery(sb.from("pantry_stock").select("*").eq("user_id", dataOwner()).order("created_at"))) || [];
         renderStock();
     }
     const isLow = entry => Number(entry.min_quantity) > 0 && Number(entry.quantity) <= Number(entry.min_quantity);
@@ -399,13 +574,13 @@
     }
     async function ensureActiveList() {
         if (activeId) return;
-        assertResult(await sb.from("pantry_lists").insert({user_id: user.id, name: "Shopping list"}));
+        assertResult(await sb.from("pantry_lists").insert({...scopeFields(), name: "Shopping list"}));
         await loadLists();
         if (!activeId) throw new Error("Could not create a shopping list. Please try again.");
     }
     async function addStockToList(entry) {
         const defaults = itemDefaults(entry.name);
-        const values = {user_id: user.id, list_id: activeId, name: entry.name, ...defaults, unit: entry.unit || defaults.unit || ""};
+        const values = {user_id: dataOwner(), list_id: activeId, name: entry.name, ...defaults, unit: entry.unit || defaults.unit || ""};
         if (entry.appearance && Object.keys(entry.appearance).length) values.appearance = entry.appearance;
         assertResult(await sb.from("pantry_items").insert(values));
     }
@@ -419,7 +594,7 @@
         return assertResult(result);
     }
     async function changeStock(entry, fields) {
-        assertStockResult(await sb.from("pantry_stock").update(fields).eq("user_id", user.id).eq("id", entry.id));
+        assertStockResult(await sb.from("pantry_stock").update(fields).eq("user_id", dataOwner()).eq("id", entry.id));
         await loadStock();
     }
     const expandedStock = new Set();
@@ -503,7 +678,7 @@
             remove.addEventListener("click", () => {
                 if (!window.confirm(`Remove "${batchName}" from your pantry?`)) return;
                 run(async () => {
-                    assertResult(await sb.from("pantry_stock").delete().eq("user_id", user.id).eq("id", entry.id));
+                    assertResult(await sb.from("pantry_stock").delete().eq("user_id", dataOwner()).eq("id", entry.id));
                     await loadStock();
                 }, "stockStatus");
             });
@@ -548,9 +723,13 @@
             appearance.type = "button";
             appearance.setAttribute("aria-label", "Change photo or emoji for " + batchName);
             appearance.addEventListener("click", () => openAppearance(entry, "pantry_stock"));
+            const move = $("button", "quiet-button", shared ? "Move to personal" : "Move to household");
+            move.type = "button";
+            move.hidden = !household || (shared && household.owner_id !== user.id);
+            move.addEventListener("click", () => run(() => moveEntry("pantry_stock", entry), "stockStatus"));
             const credit = appearanceCredit(entry);
             controls.append(stepControls, add, remove);
-            row.append(summary, levels, sizeLabel, dateLabel, appearance);
+            row.append(summary, levels, sizeLabel, dateLabel, appearance, move);
             if (credit) row.append(credit);
             row.append(controls);
             box.append(row);
@@ -586,7 +765,7 @@
                 const name = get("stockName").value.trim(), quantity = Number(get("stockQty").value);
                 if (!name || !Number.isFinite(quantity) || quantity < 0) throw new Error("Enter an item name and a valid quantity.");
                 const size = get("stockSize").value.trim();
-                const values = {user_id: user.id, name, quantity, unit: get("stockUnit").value.trim()};
+                const values = {...scopeFields(), name, quantity, unit: get("stockUnit").value.trim()};
                 if (size) values.container_size = size;
                 if (get("stockBestBefore").value) Object.assign(values, expiryFields(get("stockBestBefore").value));
                 assertStockResult(await sb.from("pantry_stock").insert(values));
@@ -756,6 +935,7 @@
         }
         renderPage();
         if (activeList()) get("listTitle").textContent = activeList().name;
+        renderWorkspace();
         renderStock();
     }
     function renderItems() {
@@ -775,7 +955,7 @@
             toggle.type = "button";
             toggle.setAttribute("aria-label", `${item.checked ? "Mark as needed" : "Mark as in cart"}: ${item.name}`);
             toggle.addEventListener("click", () => run(async () => {
-                assertResult(await sb.from("pantry_items").update({checked: !item.checked}).eq("user_id", user.id).eq("id", item.id));
+                assertResult(await sb.from("pantry_items").update({checked: !item.checked}).eq("user_id", dataOwner()).eq("id", item.id));
                 await loadItems();
             }));
             const name = $("div", "item-name", item.name);
@@ -807,7 +987,7 @@
             remove.addEventListener("click", () => {
                 if (!window.confirm(`Remove "${item.name}" from this list?`)) return;
                 run(async () => {
-                    assertResult(await sb.from("pantry_items").delete().eq("user_id", user.id).eq("id", item.id));
+                    assertResult(await sb.from("pantry_items").delete().eq("user_id", dataOwner()).eq("id", item.id));
                     await loadItems();
                 });
             });
@@ -830,7 +1010,7 @@
             const name = get("newListName").value.trim();
             if (!name) throw new Error("Enter a list name.");
             const id = crypto.randomUUID();
-            assertResult(await sb.from("pantry_lists").insert({id, user_id: user.id, name}));
+            assertResult(await sb.from("pantry_lists").insert({id, ...scopeFields(), name}));
             get("newListName").value = "";
             await loadLists(id);
             get("drawer").close();
@@ -843,7 +1023,7 @@
             const name = get("itemName").value.trim();
             if (!name) throw new Error("Enter an item name.");
             const remembered = findMemory(name);
-            assertResult(await sb.from("pantry_items").insert({user_id: user.id, list_id: activeId, name, ...itemDefaults(name)}));
+            assertResult(await sb.from("pantry_items").insert({user_id: dataOwner(), list_id: activeId, name, ...itemDefaults(name)}));
             get("itemName").value = "";
             await loadItems();
             get("priceHint").textContent = remembered
@@ -892,9 +1072,9 @@
             };
             try {
                 if (editingId) {
-                    assertResult(await sb.from("pantry_items").update(values).eq("user_id", user.id).eq("id", editingId));
+                    assertResult(await sb.from("pantry_items").update(values).eq("user_id", dataOwner()).eq("id", editingId));
                 } else {
-                    assertResult(await sb.from("pantry_items").insert({...values, user_id:user.id, list_id:activeId}));
+                    assertResult(await sb.from("pantry_items").insert({...values, user_id:dataOwner(), list_id:activeId}));
                     get("itemName").value = "";
                 }
             } catch (error) {
@@ -949,7 +1129,7 @@
     get("deleteList").addEventListener("click", () => {
         if (!activeList() || !window.confirm(`Delete "${activeList().name}" and all items in it? Shopping history will be kept.`)) return;
         run(async () => {
-            assertResult(await sb.from("pantry_lists").delete().eq("user_id", user.id).eq("id", activeId));
+            assertResult(await sb.from("pantry_lists").delete().eq("user_id", dataOwner()).eq("id", activeId));
             await loadLists(null);
         });
     });
@@ -1121,12 +1301,14 @@
             // A database error response confirms the transaction did not commit.
             if (/^(P0001|22|23|42|PGRST)/.test(result.error.code || "")) {
                 sessionStorage.removeItem(pendingKey());
+                sessionStorage.removeItem(pendingScopeKey());
                 pendingSave = null;
                 lockReview(false);
             }
             throw new Error(result.error.message || "Unable to save trip. Retry safely.");
         }
         sessionStorage.removeItem(pendingKey());
+        sessionStorage.removeItem(pendingScopeKey());
         pendingSave = null;
         lockReview(false);
         get("checkoutDialog").close();
@@ -1162,6 +1344,7 @@
             };
             // Persist the immutable request before sending, so a lost response can be retried safely.
             sessionStorage.setItem(pendingKey(), JSON.stringify(payload));
+            sessionStorage.setItem(pendingScopeKey(), shared ? household.id : "personal");
             pendingSave = payload;
             lockReview(true);
             await submitPending();
@@ -1206,7 +1389,7 @@
         renderSpending();
     });
     get("spendingButton").addEventListener("click", () => run(async () => {
-        const trips = assertResult(await sb.from("pantry_trips").select("total,tax_paid,deposit_paid,completed_at").eq("user_id", user.id).not("total", "is", null).limit(5000)) || [];
+        const trips = assertResult(await scopeQuery(sb.from("pantry_trips").select("total,tax_paid,deposit_paid,completed_at").eq("user_id", dataOwner()).not("total", "is", null).limit(5000))) || [];
         const byMonth = new Map();
         for (const trip of trips) {
             const when = new Date(trip.completed_at);
@@ -1267,7 +1450,7 @@
         if (!lines.length) throw new Error("Select at least one ingredient.");
         const existing = new Set(items.filter(item => !item.checked).map(item => item.name.trim().toLowerCase()));
         const fresh = lines.filter(line => !existing.has(line.toLowerCase()));
-        if (fresh.length) assertResult(await sb.from("pantry_items").insert(fresh.map(name => ({user_id: user.id, list_id: activeId, name, ...itemDefaults(name)}))));
+        if (fresh.length) assertResult(await sb.from("pantry_items").insert(fresh.map(name => ({user_id: dataOwner(), list_id: activeId, name, ...itemDefaults(name)}))));
         await loadItems();
         get("recipeDialog").close();
         showMessage("status", `Added ${fresh.length} ingredient${fresh.length === 1 ? "" : "s"} to ${activeList().name}.`);
@@ -1316,9 +1499,10 @@
     get("priceItem").addEventListener("change", renderPrices);
     get("pricesButton").addEventListener("click", () => run(async () => {
         showMessage("pricesStatus", "Loading…");
-        const rows = assertResult(await sb.from("pantry_trip_items")
-            .select("name,quantity,line_total,pantry_trips(completed_at)")
-            .eq("user_id", user.id).not("line_total", "is", null).limit(5000)) || [];
+        const query = sb.from("pantry_trip_items")
+            .select(householdsReady ? "name,quantity,line_total,pantry_trips!inner(completed_at,household_id)" : "name,quantity,line_total,pantry_trips(completed_at)")
+            .eq("user_id", dataOwner()).not("line_total", "is", null).limit(5000);
+        const rows = assertResult(await scopeQuery(query, "pantry_trips.")) || [];
         priceRows = rows.filter(row => Number(row.quantity) > 0 && row.pantry_trips?.completed_at).map(row => {
             const when = new Date(row.pantry_trips.completed_at);
             return {key: row.name.trim().toLowerCase(), name: row.name.trim(), time: when.getTime(), date: when.toLocaleDateString(),
@@ -1335,8 +1519,9 @@
     get("historyButton").addEventListener("click", () => run(async () => {
         const dialog = get("historyDialog"), list = get("historyList");
         list.replaceChildren(); showMessage("historyStatus", "Loading…"); dialog.showModal();
-        const trips = assertResult(await sb.from("pantry_trips").select("*").eq("user_id", user.id).order("completed_at", {ascending:false})) || [];
-        const tripItems = assertResult(await sb.from("pantry_trip_items").select("*").eq("user_id", user.id)) || [];
+        const trips = assertResult(await scopeQuery(sb.from("pantry_trips").select("*").eq("user_id", dataOwner()).order("completed_at", {ascending:false}))) || [];
+        const itemQuery = sb.from("pantry_trip_items").select(householdsReady ? "*,pantry_trips!inner(household_id)" : "*").eq("user_id", dataOwner());
+        const tripItems = assertResult(await scopeQuery(itemQuery, "pantry_trips.")) || [];
         showMessage("historyStatus", trips.length ? "" : "No trips saved yet.");
         for (const trip of trips) {
             const details = $("details", "history-trip"), summary = $("summary", "", `${trip.list_name} · ${new Date(trip.completed_at).toLocaleDateString()}${trip.total === null ? "" : ` · $${Number(trip.total).toFixed(2)}`}`);
@@ -1366,7 +1551,25 @@
         const result = await sb.auth.getUser();
         if (result.error && result.error.name !== "AuthSessionMissingError") throw new Error(result.error.message);
         user = result.data?.user;
-        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; get("stockButton").disabled = true; renderPage(); return; }
+        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; get("stockButton").disabled = true; get("householdButton").disabled = true; renderPage(); return; }
+        await loadHousehold();
+        const request = new URL(location.href);
+        const linkedScope = request.searchParams.get("workspace") === "personal" ? "personal"
+            : request.searchParams.get("workspace") === "household" ? request.searchParams.get("household") : null;
+        const savedScope = sessionStorage.getItem(pendingKey()) ? sessionStorage.getItem(pendingScopeKey())
+            : linkedScope || localStorage.getItem("pantry_workspace_" + user.id);
+        if (linkedScope) {
+            request.searchParams.delete("workspace");
+            request.searchParams.delete("household");
+            history.replaceState(null, "", request.pathname + request.search + request.hash);
+        }
+        if (savedScope && savedScope !== "personal") {
+            if (household?.id === savedScope) shared = true;
+            else if (sessionStorage.getItem(pendingKey())) throw new Error("The household for your pending checkout is no longer available. Contact its owner before retrying.");
+        }
+        if (linkedScope && !sessionStorage.getItem(pendingKey())) {
+            localStorage.setItem("pantry_workspace_" + user.id, shared ? household.id : "personal");
+        }
         region = localStorage.getItem("pantry_region_" + user.id) || "";
         get("regionSelect").value = window.pantryPricing.regions[region] ? region : "";
         if (!get("regionSelect").value) region = "";
@@ -1385,5 +1588,16 @@
             get("checkoutDialog").showModal();
             showMessage("checkoutStatus", "A previous save may not have completed. Retry to safely finish it.", true);
         }
+        setInterval(() => {
+            if (!shared || busy || pendingSave || document.hidden || document.querySelector("dialog[open]")
+                || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return;
+            run(async () => {
+                await loadHousehold();
+                if (!household) {
+                    await switchWorkspace(false);
+                    showMessage("status", "You no longer have access to the household. Showing your personal pantry.", true);
+                } else await refreshWorkspace();
+            });
+        }, 30000);
     });
 })();
