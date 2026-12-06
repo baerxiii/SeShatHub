@@ -30,6 +30,18 @@ Select an item to expand its controls and optionally record its container size
 `supabase/migrations/20261205050000_pantry_stock_container_size.sql` in the
 Supabase SQL Editor after the earlier pantry stock migrations.
 
+For storage locations, apply
+`supabase/migrations/20261206030000_pantry_storage_locations.sql` after the
+household migration. Set a location when adding a pantry batch or expand an
+entry to edit it. Choose Pantry, Fridge, Freezer, or type a custom location;
+leave it blank when unknown. Filter the shelf by location or show all items.
+Summary counts cover all locations; **Add low items** uses the current filter.
+When adding an item from a location-filtered view, its location is prefilled
+and can be changed or cleared.
+Locations sync with their personal or shared pantry entry. Checkout places
+purchases in an unassigned batch so they are not mixed with stock already in
+a known location; assign the location after checkout.
+
 For best-before tracking, first deploy the updated `send-reminders` Edge
 Function (see **Browser push reminders** below), then apply
 `supabase/migrations/20261206010000_pantry_expiry.sql` after the Pantry

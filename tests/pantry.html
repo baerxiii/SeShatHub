@@ -81,6 +81,9 @@ async function run() {
                         if (table === "pantry_stock" && op === "update" && window.failStockExpiry && "best_before" in value) {
                             return Promise.resolve({data:null,error:{code:"PGRST204",message:"Could not find best_before"}}).then(resolve,reject);
                         }
+                        if (table === "pantry_stock" && op === "update" && window.failStockLocation && "storage_location" in value) {
+                            return Promise.resolve({data:null,error:{code:"PGRST204",message:"Could not find storage_location"}}).then(resolve,reject);
+                        }
                         if (op === "insert") {
                             for (const row of Array.isArray(value) ? value : [value]) {
                                 rows.push({id:crypto.randomUUID(),quantity:1,unit:"",checked:false,...row});
@@ -204,6 +207,43 @@ async function run() {
     stockCard.querySelector("summary").click();
     await wait(() => stockCard.open,"expand pantry entry");
     await new Promise(resolve => setTimeout(resolve, 20));
+    let locationInput = get("stockItems").querySelector('[aria-label="Storage location for Rice"]');
+    win.failStockLocation = true;
+    locationInput.value = "Pantry";
+    locationInput.dispatchEvent(new win.Event("change"));
+    await wait(() => get("stockStatus").textContent.includes("storage locations migration"),"missing location migration reported");
+    check(locationInput.value === "" && !win.rows.pantry_stock[0].storage_location,"failed location save restores the field");
+    win.failStockLocation = false;
+    locationInput.value = "  Pantry  ";
+    locationInput.dispatchEvent(new win.Event("change"));
+    await wait(() => win.rows.pantry_stock[0].storage_location === "Pantry","location trimmed and saved");
+    check(get("stockItems").textContent.includes("· Pantry"),"location shown on the stock card");
+    get("stockLocationFilter").value = "place:freezer";
+    get("stockLocationFilter").dispatchEvent(new win.Event("change"));
+    check(get("stockItems").textContent.includes("No items in this location") && get("addLowItems").hidden && get("stockSummaryCount").textContent === "1","empty filter hides low action without changing totals");
+    get("stockLocationFilter").value = "place:pantry";
+    get("stockLocationFilter").dispatchEvent(new win.Event("change"));
+    check(get("stockItems").textContent.includes("Rice") && !get("addLowItems").hidden,"location filter shows matching low item");
+    get("openStockAdd").click();
+    check(get("stockLocation").value === "Pantry","selected location is prefilled when adding");
+    get("stockLocation").value = "";
+    get("closeStockAdd").click();
+    get("stockLocationFilter").value = "all";
+    get("stockLocationFilter").dispatchEvent(new win.Event("change"));
+    locationInput = get("stockItems").querySelector('.stock-card input[list="stockLocationOptions"]');
+    locationInput.value = "Basement";
+    locationInput.dispatchEvent(new win.Event("change"));
+    await wait(() => win.rows.pantry_stock[0].storage_location === "Basement","custom location saved");
+    check([...get("stockLocationFilter").options].some(option => option.value === "place:basement"),"custom location available as filter");
+    get("stockLocationFilter").value = "unassigned";
+    get("stockLocationFilter").dispatchEvent(new win.Event("change"));
+    check(!get("stockItems").textContent.includes("Rice"),"assigned item excluded from unassigned filter");
+    get("stockLocationFilter").value = "all";
+    get("stockLocationFilter").dispatchEvent(new win.Event("change"));
+    locationInput = get("stockItems").querySelector('.stock-card input[list="stockLocationOptions"]');
+    locationInput.value = "";
+    locationInput.dispatchEvent(new win.Event("change"));
+    await wait(() => win.rows.pantry_stock[0].storage_location === "","location can be cleared");
     let bestBefore = get("stockItems").querySelector('[aria-label="Best-before date for Rice"]');
     win.failStockExpiry = true;
     bestBefore.value = dateAfter(3);
@@ -296,6 +336,7 @@ async function run() {
     get("stockUnit").value = "bags";
     get("stockSize").value = "1 kg";
     get("stockBestBefore").value = dateAfter(2);
+    get("stockLocation").value = "Freezer";
     win.failStockInsert = true;
     get("stockForm").requestSubmit();
     await wait(() => get("stockAddStatus").textContent.includes("Unable to save"),"save error displayed in dialog");
@@ -303,7 +344,7 @@ async function run() {
     win.failStockInsert = false;
     get("stockForm").requestSubmit();
     await wait(() => !get("stockAddDialog").open && get("stockStatus").textContent.includes("Added Oats"),"add pantry item closes dialog");
-    check(win.rows.pantry_stock.length === 2 && win.rows.pantry_stock[1].quantity === 0.5 && win.rows.pantry_stock[1].container_size === "1 kg" && win.rows.pantry_stock[1].best_before === dateAfter(2) && get("stockItems").textContent.includes("1 kg each"),"fractional dated batch and size saved and displayed");
+    check(win.rows.pantry_stock.length === 2 && win.rows.pantry_stock[1].quantity === 0.5 && win.rows.pantry_stock[1].container_size === "1 kg" && win.rows.pantry_stock[1].best_before === dateAfter(2) && win.rows.pantry_stock[1].storage_location === "Freezer" && get("stockItems").textContent.includes("1 kg each"),"fractional dated batch, size and location saved and displayed");
     get("backToList").click();
     await wait(() => !get("listView").hidden,"return to shopping list (" + win.location.hash + ")");
     get("regionButton").click();

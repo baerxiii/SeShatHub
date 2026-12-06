@@ -95,6 +95,7 @@
         shared = next;
         localStorage.setItem("pantry_workspace_" + user.id, shared ? household.id : "personal");
         activeId = null;
+        locationFilter = "all";
         await refreshWorkspace();
     }
     get("personalWorkspace").addEventListener("click", () => run(() => switchWorkspace(false)));
@@ -546,6 +547,34 @@
         stock = assertResult(await scopeQuery(sb.from("pantry_stock").select("*").eq("user_id", dataOwner()).order("created_at"))) || [];
         renderStock();
     }
+    let locationFilter = "all";
+    const locationKey = value => String(value || "").trim().toLocaleLowerCase();
+    function renderLocations() {
+        const locations = new Map(["Pantry", "Fridge", "Freezer"].map(name => [locationKey(name), name]));
+        for (const entry of stock) {
+            const name = String(entry.storage_location || "").trim(), key = locationKey(name);
+            if (key && !locations.has(key)) locations.set(key, name);
+        }
+        const options = [["all", "All locations"], ["unassigned", "Not set"],
+            ...[...locations].sort((a, b) => a[1].localeCompare(b[1])).map(([key, name]) => ["place:" + key, name])];
+        if (!options.some(([value]) => value === locationFilter)) locationFilter = "all";
+        get("stockLocationFilter").replaceChildren(...options.map(([value, name]) => {
+            const option = $("option", "", name); option.value = value; return option;
+        }));
+        get("stockLocationFilter").value = locationFilter;
+        get("stockLocationOptions").replaceChildren(...[...locations.values()].map(name => {
+            const option = $("option"); option.value = name; return option;
+        }));
+    }
+    function visibleStock() {
+        if (locationFilter === "all") return stock;
+        if (locationFilter === "unassigned") return stock.filter(entry => !locationKey(entry.storage_location));
+        return stock.filter(entry => "place:" + locationKey(entry.storage_location) === locationFilter);
+    }
+    get("stockLocationFilter").addEventListener("change", () => {
+        locationFilter = get("stockLocationFilter").value;
+        renderStock();
+    });
     const isLow = entry => Number(entry.min_quantity) > 0 && Number(entry.quantity) <= Number(entry.min_quantity);
     function expiryStatus(entry, now = new Date()) {
         if (!entry.best_before || Number(entry.quantity) <= 0) return "";
@@ -567,7 +596,7 @@
     const onList = entry => items.some(item => !item.checked && sameStockItem(entry, item));
     function lowStockToAdd() {
         const result = [];
-        for (const entry of stock) {
+        for (const entry of visibleStock()) {
             if (isLow(entry) && !onList(entry) && !result.some(item => sameStockItem(entry, item))) result.push(entry);
         }
         return result;
@@ -585,6 +614,9 @@
         assertResult(await sb.from("pantry_items").insert(values));
     }
     function assertStockResult(result) {
+        if (result.error && ["PGRST204", "42703"].includes(result.error.code) && /storage_location/i.test(result.error.message || "")) {
+            throw new Error("Storage locations require the pantry storage locations migration in Supabase.");
+        }
         if (result.error && ["PGRST204", "42703"].includes(result.error.code) && /best_before|expiry_timezone/i.test(result.error.message || "")) {
             throw new Error("Best-before dates require the pantry expiry migration in Supabase.");
         }
@@ -601,6 +633,8 @@
     function renderStock() {
         const box = get("stockItems");
         box.replaceChildren();
+        renderLocations();
+        const visible = visibleStock();
         get("stockCount").textContent = String(stock.length);
         const low = lowStockToAdd();
         get("stockSummaryCount").textContent = String(stock.length);
@@ -608,8 +642,8 @@
         get("stockExpiryCount").textContent = String(stock.filter(entry => expiryStatus(entry)).length);
         get("addLowItems").hidden = !low.length;
         get("addLowItems").textContent = `Add ${low.length} low item${low.length === 1 ? "" : "s"} to list`;
-        for (const entry of stock) {
-            const batchName = entry.name + (entry.best_before ? " (best before " + entry.best_before + ")" : "");
+        for (const entry of visible) {
+            const batchName = entry.name + (entry.best_before ? " (best before " + entry.best_before + ")" : "") + (entry.storage_location ? " (in " + entry.storage_location + ")" : "");
             const row = $("details", "stock-card" + (isLow(entry) ? " stock-card-low" : ""));
             row.open = expandedStock.has(entry.id);
             row.addEventListener("toggle", () => {
@@ -619,7 +653,7 @@
             const summary = $("summary", "stock-card-summary");
             const icon = appearanceIcon(entry, "stock-card-icon");
             const name = $("div", "stock-card-name", entry.name);
-            const description = `${entry.quantity}${entry.unit ? " " + entry.unit : ""} on hand${entry.container_size ? " · " + entry.container_size + " each" : ""}${entry.best_before ? " · best before " + entry.best_before : ""}`;
+            const description = `${entry.quantity}${entry.unit ? " " + entry.unit : ""} on hand${entry.container_size ? " · " + entry.container_size + " each" : ""}${entry.best_before ? " · best before " + entry.best_before : ""}${entry.storage_location ? " · " + entry.storage_location : ""}`;
             name.append($("span", "stock-card-quantity", description));
             if (isLow(entry)) name.append($("span", "low-badge", "Running low"));
             const expiry = expiryStatus(entry);
@@ -719,6 +753,25 @@
                 }
             });
             dateLabel.append(date);
+            const locationLabel = $("label", "stock-level-label stock-size-label", "Storage location (optional)");
+            const locationInput = $("input");
+            locationInput.type = "text";
+            locationInput.maxLength = 80;
+            locationInput.setAttribute("list", "stockLocationOptions");
+            locationInput.placeholder = "e.g. Pantry, Fridge, Freezer";
+            locationInput.value = entry.storage_location || "";
+            locationInput.setAttribute("aria-label", "Storage location for " + batchName);
+            locationInput.addEventListener("change", () => {
+                const value = locationInput.value.trim();
+                locationInput.value = value;
+                if (value !== (entry.storage_location || "")) {
+                    run(async () => {
+                        try { await changeStock(entry, {storage_location: value}); }
+                        catch (error) { locationInput.value = entry.storage_location || ""; throw error; }
+                    }, "stockStatus");
+                }
+            });
+            locationLabel.append(locationInput);
             const appearance = $("button", "quiet-button", "Photo / emoji");
             appearance.type = "button";
             appearance.setAttribute("aria-label", "Change photo or emoji for " + batchName);
@@ -729,14 +782,15 @@
             move.addEventListener("click", () => run(() => moveEntry("pantry_stock", entry), "stockStatus"));
             const credit = appearanceCredit(entry);
             controls.append(stepControls, add, remove);
-            row.append(summary, levels, sizeLabel, dateLabel, appearance, move);
+            row.append(summary, levels, sizeLabel, dateLabel, locationLabel, appearance, move);
             if (credit) row.append(credit);
             row.append(controls);
             box.append(row);
         }
-        if (!stock.length) {
+        if (!visible.length) {
             const empty = $("div", "stock-empty");
-            empty.append($("span", "stock-empty-icon", "🫙"), $("h3", "", "Your shelves are ready"), $("p", "muted", "Add the things you keep at home and your pantry will take shape."));
+            if (stock.length) empty.append($("h3", "", "No items in this location"), $("p", "muted", "Choose another location or assign a location to an item."));
+            else empty.append($("span", "stock-empty-icon", "🫙"), $("h3", "", "Your shelves are ready"), $("p", "muted", "Add the things you keep at home and your pantry will take shape."));
             box.append(empty);
         }
     }
@@ -749,6 +803,9 @@
     }, "stockStatus"));
     get("openStockAdd").addEventListener("click", () => {
         showMessage("stockAddStatus", "");
+        if (!get("stockName").value && !get("stockLocation").value && locationFilter.startsWith("place:")) {
+            get("stockLocation").value = get("stockLocationFilter").selectedOptions[0].textContent;
+        }
         get("stockAddDialog").showModal();
         get("stockName").focus();
     });
@@ -768,16 +825,13 @@
                 const values = {...scopeFields(), name, quantity, unit: get("stockUnit").value.trim()};
                 if (size) values.container_size = size;
                 if (get("stockBestBefore").value) Object.assign(values, expiryFields(get("stockBestBefore").value));
+                const location = get("stockLocation").value.trim();
+                if (location) values.storage_location = location;
                 assertStockResult(await sb.from("pantry_stock").insert(values));
-                get("stockName").value = ""; get("stockQty").value = "1"; get("stockUnit").value = ""; get("stockSize").value = ""; get("stockBestBefore").value = "";
+                get("stockName").value = ""; get("stockQty").value = "1"; get("stockUnit").value = ""; get("stockSize").value = ""; get("stockBestBefore").value = ""; get("stockLocation").value = "";
                 get("stockAddDialog").close();
                 try {
                     await loadStock();
-                    let lastStockDate = new Date().toDateString();
-                    setInterval(() => {
-                        const today = new Date().toDateString();
-                        if (today !== lastStockDate) { lastStockDate = today; renderStock(); }
-                    }, 60000);
                     showMessage("stockStatus", `Added ${name} to your pantry.`);
                 } catch (error) {
                     console.error("Pantry:", error);
@@ -1579,6 +1633,15 @@
         await loadStock();
         await loadFrequent();
         renderPage();
+        let lastStockDate = new Date().toDateString();
+        setInterval(() => {
+            const today = new Date().toDateString();
+            if (today !== lastStockDate && !busy && !document.querySelector("dialog[open]")
+                && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) {
+                lastStockDate = today;
+                renderStock();
+            }
+        }, 60000);
         get("regionButton").textContent = region ? "📍 " + window.pantryPricing.regions[region].name : "📍 Set region";
         const saved = sessionStorage.getItem(pendingKey());
         if (saved) {
