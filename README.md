@@ -58,6 +58,16 @@ are omitted rather than changed. Review, edit, or deselect quantities before
 adding them. Existing low-stock thresholds and the **Add low items** action
 remain independent.
 
+Pantry caches the app shell and each opened personal or household list on this
+device. While offline, you can view the last saved list, add items, and check
+items in or out of the cart; those changes are kept locally and synced when
+the connection returns. Adding and checking items are the only offline edits.
+Checkout, list management, pantry inventory, and other changes still need a
+connection. Open Pantry online at least once on each device before relying on
+offline access; pending changes sync when that same signed-in account reconnects.
+The saved list and pending changes remain in this browser's site data; use a
+trusted device, and do not clear site data until queued changes have synced.
+
 For best-before tracking, first deploy the updated `send-reminders` Edge
 Function (see **Browser push reminders** below), then apply
 `supabase/migrations/20261206010000_pantry_expiry.sql` after the Pantry

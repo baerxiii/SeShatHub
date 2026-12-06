@@ -10,7 +10,7 @@
     <link rel="icon" href="pantry-icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="pantry-apple-touch-icon.png">
     <title>SeShat Pantry</title>
-    <link rel="stylesheet" href="pantry.css?v=20261206e">
+    <link rel="stylesheet" href="pantry.css?v=20261206g">
 </head>
 <body>
 <header class="topbar">
@@ -103,6 +103,7 @@
         </form>
         <div id="suggestions" class="suggestions" aria-label="Frequently bought" hidden></div>
         <p id="priceHint" class="hint">Press Enter to add another. Use Edit for quantity, size and pricing.</p>
+        <p id="offlineStatus" class="offline-status" role="status" aria-live="polite" hidden><span id="offlineStatusText"></span> <button id="retryOfflineSync" class="quiet-button" type="button" hidden>Retry sync</button></p>
         <button id="openItemDetails" class="secondary" type="button">Add with details</button>
         <button id="openRecipe" class="secondary" type="button">Add from food recipe</button>
         <button id="openHouseholdRecipe" class="secondary" type="button">Add from household recipe</button>
@@ -290,9 +291,9 @@
         <p id="pricesStatus" role="status"></p>
     </div>
 </dialog>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" onerror="this.onerror=null;this.src='./_offline/supabase-js-v2.js'"></script>
 <script src="seshat-core.js"></script>
 <script src="pantry-pricing.js?v=20261205h"></script>
-<script src="pantry.js?v=20261206e"></script>
+<script src="pantry.js?v=20261206g"></script>
 </body>
 </html>

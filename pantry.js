@@ -18,12 +18,107 @@
         if (text !== undefined) el.textContent = text;
         return el;
     };
-    let user, household = null, householdsReady = false, shared = false;
+    let user, household = null, householdsReady = false, shared = false, offlineMode = !navigator.onLine, syncInProgress = false;
     let lists = [], items = [], priceMemory = [], frequent = [], stock = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false, taxOverride = false;
     let restockTargets = [], restockAvailable = true;
     let checkoutId = null, checkoutListId = null, checkoutIds = [], uploadedPath = null, pendingSave = null;
     const pendingKey = () => "seshat_pantry_pending_trip_" + user.id;
     const pendingScopeKey = () => "seshat_pantry_pending_scope_" + user.id;
+    const workspaceKey = () => shared && household ? "household-" + household.id : "personal";
+    const offlineKey = (kind, id = "") => `seshat_pantry_offline_v1_${user.id}_${workspaceKey()}_${kind}${id ? "_" + id : ""}`;
+
+    function readOffline(key) {
+        const value = localStorage.getItem(key);
+        return value === null ? null : JSON.parse(value);
+    }
+    function writeOffline(key, value) {
+        localStorage.setItem(key, JSON.stringify(value));
+    }
+    function offlineQueue() {
+        return readOffline(`seshat_pantry_offline_v1_${user.id}_queue`) || [];
+    }
+    function renderOfflineStatus() {
+        const queue = user ? offlineQueue() : [];
+        const status = get("offlineStatus");
+        const connected = navigator.onLine && !offlineMode;
+        get("stockButton").disabled = !connected;
+        ["historyButton", "pricesButton", "spendingButton", "regionButton", "householdButton",
+            "openItemDetails", "openRecipe", "openHouseholdRecipe", "moveList", "deleteList",
+            "openStockAdd", "addLowItems", "reviewRestock"].forEach(id => { get(id).disabled = !connected; });
+        get("newListForm").querySelectorAll("input,button").forEach(control => { control.disabled = !connected; });
+        get("postalForm").querySelectorAll("input,button").forEach(control => { control.disabled = !connected; });
+        get("saveTrip").disabled = !connected;
+        get("checkoutButton").disabled = !connected || !items.some(item => item.checked);
+        status.hidden = !offlineMode && !queue.length;
+        const retry = get("retryOfflineSync");
+        retry.hidden = !queue.length || !navigator.onLine || syncInProgress;
+        if (offlineMode) {
+            get("offlineStatusText").textContent = `Offline — showing the last saved list. You can add items and check them off; ${queue.length} change${queue.length === 1 ? "" : "s"} will sync when reconnected. Checkout and other edits need a connection.`;
+        } else if (queue.length) {
+            get("offlineStatusText").textContent = `Back online — ${queue.length} list change${queue.length === 1 ? "" : "s"} waiting to sync.`;
+        } else get("offlineStatusText").textContent = "";
+    }
+    function setOfflineMode(value) {
+        offlineMode = value;
+        renderOfflineStatus();
+        if (user) renderItems();
+        if (location.hash === "#stock") renderStock();
+    }
+    function cacheLists(value = lists) {
+        writeOffline(offlineKey("lists"), value);
+    }
+    function cacheItems(value = items, id = activeId) {
+        if (id) writeOffline(offlineKey("items", id), value);
+    }
+    function queueOfflineChange(change) {
+        const queue = offlineQueue();
+        change.operationId ||= crypto.randomUUID();
+        if (change.type === "checked") {
+            const existing = queue.find(entry => entry.type === "checked" && entry.itemId === change.itemId);
+            if (existing) existing.checked = change.checked;
+            else queue.push(change);
+        } else queue.push(change);
+        writeOffline(`seshat_pantry_offline_v1_${user.id}_queue`, queue);
+        renderOfflineStatus();
+    }
+    async function syncOfflineQueue() {
+        if (!user || !navigator.onLine || syncInProgress) return;
+        syncInProgress = true;
+        try {
+            if (!offlineQueue().length) {
+                await refreshWorkspace();
+                setOfflineMode(false);
+                return;
+            }
+            setOfflineMode(false);
+            while (offlineQueue().length) {
+                const change = offlineQueue()[0];
+                if (change.type === "add") {
+                    assertResult(await sb.from("pantry_items").upsert(change.item, {onConflict: "id"}));
+                } else if (change.type === "checked") {
+                    assertResult(await sb.from("pantry_items").update({checked: change.checked})
+                        .eq("user_id", change.userId).eq("id", change.itemId));
+                } else throw new Error("Unknown offline list change. Keep this browser data and contact support.");
+                writeOffline(`seshat_pantry_offline_v1_${user.id}_queue`, offlineQueue().filter(entry => {
+                    if (entry.operationId !== change.operationId) return true;
+                    return entry.type === "checked" && entry.checked !== change.checked;
+                }));
+            }
+            await loadLists(activeId);
+            setOfflineMode(false);
+        } catch (error) {
+            setOfflineMode(true);
+            console.error("Pantry offline sync:", error);
+            showMessage("status", "Could not sync offline list changes. They remain saved here and will retry when connected.", true);
+        } finally {
+            syncInProgress = false;
+            renderOfflineStatus();
+            if (!offlineMode && navigator.onLine && offlineQueue().length) setTimeout(syncOfflineQueue, 0);
+        }
+    }
+    window.addEventListener("online", syncOfflineQueue);
+    window.addEventListener("offline", () => setOfflineMode(true));
+    get("retryOfflineSync").addEventListener("click", () => syncOfflineQueue());
 
     function renderPage() {
         const showStock = Boolean(user) && location.hash === "#stock";
@@ -71,16 +166,34 @@
         get("moveList").textContent = shared ? "Move list to personal" : "Move list to household";
     }
     async function loadHousehold() {
-        const result = await sb.rpc("pantry_my_household");
+        let result;
+        try {
+            result = await sb.rpc("pantry_my_household");
+        } catch (error) {
+            const cached = readOffline(`seshat_pantry_household_v1_${user.id}`);
+            if (cached === null && navigator.onLine && !offlineMode) throw error;
+            householdsReady = true;
+            household = cached?.household || null;
+            setOfflineMode(true);
+            renderWorkspace();
+            return;
+        }
         if (result.error) {
             if (["PGRST202", "42883"].includes(result.error.code)) {
                 householdsReady = false; household = null; shared = false;
                 return;
             }
-            assertResult(result);
+            const cached = readOffline(`seshat_pantry_household_v1_${user.id}`);
+            if (cached === null && !offlineMode) assertResult(result);
+            householdsReady = true;
+            household = cached?.household || null;
+            setOfflineMode(true);
+            renderWorkspace();
+            return;
         }
         householdsReady = true;
         household = result.data?.[0] || null;
+        writeOffline(`seshat_pantry_household_v1_${user.id}`, {household});
         if (!household) shared = false;
         renderWorkspace();
     }
@@ -89,6 +202,7 @@
         await loadStock();
         await loadFrequent();
         renderWorkspace();
+        if (navigator.onLine) setOfflineMode(false);
     }
     async function switchWorkspace(next) {
         if (pendingSave) throw new Error("Finish retrying the pending checkout before switching workspaces.");
@@ -496,17 +610,47 @@
     document.querySelector(".close-edit").addEventListener("click", () => get("editDialog").close());
 
     async function loadLists(preferredId = activeId) {
-        lists = assertResult(await scopeQuery(sb.from("pantry_lists").select("*").eq("user_id", dataOwner()).order("created_at"))) || [];
+        try {
+            lists = assertResult(await scopeQuery(sb.from("pantry_lists").select("*").eq("user_id", dataOwner()).order("created_at"))) || [];
+            cacheLists();
+        } catch (error) {
+            const cached = readOffline(offlineKey("lists"));
+            if (cached === null) {
+                setOfflineMode(true);
+                throw error;
+            }
+            lists = cached;
+            setOfflineMode(true);
+        }
         activeId = lists.some(list => list.id === preferredId) ? preferredId : (lists[0]?.id || null);
         renderLists();
         await loadItems();
     }
     async function loadItems() {
-        items = activeId
-            ? assertResult(await sb.from("pantry_items").select("*").eq("user_id", dataOwner()).eq("list_id", activeId).order("created_at")) || []
-            : [];
+        if (activeId) {
+            try {
+                items = assertResult(await sb.from("pantry_items").select("*").eq("user_id", dataOwner()).eq("list_id", activeId).order("created_at")) || [];
+            } catch (error) {
+                const cached = readOffline(offlineKey("items", activeId));
+                if (cached === null) {
+                    setOfflineMode(true);
+                    throw error;
+                }
+                items = cached;
+                setOfflineMode(true);
+            }
+            for (const change of offlineQueue()) {
+                if (change.type === "add" && change.item.list_id === activeId && !items.some(item => item.id === change.item.id)) items.push(change.item);
+                if (change.type === "checked") {
+                    const item = items.find(entry => entry.id === change.itemId);
+                    if (item) item.checked = change.checked;
+                }
+            }
+            cacheItems();
+        } else items = [];
         renderItems();
         renderStock();
+        renderOfflineStatus();
     }
     async function loadPriceMemory() {
         priceMemory = assertResult(await sb.from("pantry_price_memory").select("*").eq("user_id", user.id)) || [];
@@ -673,6 +817,7 @@
     const expandedStock = new Set();
     function renderStock() {
         const box = get("stockItems");
+        const canEdit = navigator.onLine && !offlineMode;
         box.replaceChildren();
         renderLocations();
         const visible = visibleStock();
@@ -706,6 +851,7 @@
             summary.append(icon, name);
             const quantity = $("input", "stock-quantity-input");
             quantity.type = "number"; quantity.min = "0"; quantity.step = "any"; quantity.required = true; quantity.value = entry.quantity;
+            quantity.disabled = !canEdit;
             quantity.setAttribute("aria-label", "Quantity on hand for " + batchName);
             quantity.addEventListener("change", () => {
                 const value = quantity.valueAsNumber;
@@ -720,15 +866,18 @@
             use.type = "button";
             use.classList.add("stock-step");
             use.disabled = Number(entry.quantity) <= 0;
+            use.disabled ||= !canEdit;
             use.setAttribute("aria-label", "Use one " + batchName);
             use.addEventListener("click", () => run(() => changeStock(entry, {quantity: Math.max(0, Number(entry.quantity) - 1)}), "stockStatus"));
             const more = $("button", "quiet-button", "+1");
             more.type = "button";
+            more.disabled = !canEdit;
             more.classList.add("stock-step");
             more.setAttribute("aria-label", "Add one " + batchName);
             more.addEventListener("click", () => run(() => changeStock(entry, {quantity: Number(entry.quantity) + 1}), "stockStatus"));
             const min = $("input", "min-input");
             min.type = "number"; min.min = "0"; min.step = "any"; min.required = true; min.value = entry.min_quantity;
+            min.disabled = !canEdit;
             min.title = "Low-stock level";
             min.setAttribute("aria-label", "Low-stock level for " + batchName);
             min.addEventListener("change", () => {
@@ -742,6 +891,7 @@
             });
             const add = $("button", isLow(entry) ? "primary" : "secondary", "Add to list");
             add.type = "button";
+            add.disabled = !canEdit;
             add.classList.add("stock-card-add");
             add.setAttribute("aria-label", `Add ${batchName} to ${activeList()?.name || "your shopping list"}`);
             add.addEventListener("click", () => run(async () => {
@@ -753,6 +903,7 @@
             }, "stockStatus"));
             const remove = $("button", "quiet-button danger", "×");
             remove.type = "button";
+            remove.disabled = !canEdit;
             remove.setAttribute("aria-label", "Remove " + batchName + " from pantry");
             remove.addEventListener("click", () => {
                 if (!window.confirm(`Remove "${batchName}" from your pantry?`)) return;
@@ -773,6 +924,7 @@
             const sizeLabel = $("label", "stock-level-label stock-size-label", "Container size (optional)");
             const size = $("input");
             size.type = "text";
+            size.disabled = !canEdit;
             size.maxLength = 80;
             size.placeholder = "e.g. 500 g or 1 L";
             size.value = entry.container_size || "";
@@ -787,6 +939,7 @@
             const dateLabel = $("label", "stock-level-label stock-size-label", "Best-before date (optional)");
             const date = $("input");
             date.type = "date";
+            date.disabled = !canEdit;
             date.value = entry.best_before || "";
             date.setAttribute("aria-label", "Best-before date for " + batchName);
             date.addEventListener("change", () => {
@@ -805,6 +958,7 @@
             targetInput.type = "number"; targetInput.min = "0"; targetInput.step = "any";
             targetInput.value = group.target ?? "";
             targetInput.disabled = !restockAvailable;
+            targetInput.disabled ||= !canEdit;
             targetInput.setAttribute("aria-label", "Restock target for " + batchName);
             targetInput.addEventListener("change", () => {
                 const value = targetInput.value === "" ? null : targetInput.valueAsNumber;
@@ -834,6 +988,7 @@
             const locationLabel = $("label", "stock-level-label stock-size-label", "Storage location (optional)");
             const locationInput = $("input");
             locationInput.type = "text";
+            locationInput.disabled = !canEdit;
             locationInput.maxLength = 80;
             locationInput.setAttribute("list", "stockLocationOptions");
             locationInput.placeholder = "e.g. Pantry, Fridge, Freezer";
@@ -852,10 +1007,12 @@
             locationLabel.append(locationInput);
             const appearance = $("button", "quiet-button", "Photo / emoji");
             appearance.type = "button";
+            appearance.disabled = !canEdit;
             appearance.setAttribute("aria-label", "Change photo or emoji for " + batchName);
             appearance.addEventListener("click", () => openAppearance(entry, "pantry_stock"));
             const move = $("button", "quiet-button", shared ? "Move to personal" : "Move to household");
             move.type = "button";
+            move.disabled = !canEdit;
             move.hidden = !household || (shared && household.owner_id !== user.id);
             move.addEventListener("click", () => run(() => moveEntry("pantry_stock", entry), "stockStatus"));
             const credit = appearanceCredit(entry);
@@ -868,6 +1025,7 @@
         if (!visible.length) {
             const empty = $("div", "stock-empty");
             if (stock.length) empty.append($("h3", "", "No items in this location"), $("p", "muted", "Choose another location or assign a location to an item."));
+            else if (offlineMode || !navigator.onLine) empty.append($("h3", "", "House pantry needs a connection"), $("p", "muted", "Your saved shopping lists remain available offline."));
             else empty.append($("span", "stock-empty-icon", "🫙"), $("h3", "", "Your shelves are ready"), $("p", "muted", "Add the things you keep at home and your pantry will take shape."));
             box.append(empty);
         }
@@ -1140,7 +1298,7 @@
         get("checkedCount").textContent = String(bought);
         get("listProgress").textContent = `${items.length - bought} needed · ${bought} in your cart`;
         get("checkoutHint").textContent = bought ? `${bought} item${bought === 1 ? "" : "s"} ready to save` : "Check items as you shop.";
-        get("checkoutButton").disabled = !bought;
+        get("checkoutButton").disabled = !bought || offlineMode || !navigator.onLine;
         renderEstimate();
         renderSuggestions();
         for (const item of items) {
@@ -1149,6 +1307,13 @@
             toggle.type = "button";
             toggle.setAttribute("aria-label", `${item.checked ? "Mark as needed" : "Mark as in cart"}: ${item.name}`);
             toggle.addEventListener("click", () => run(async () => {
+                if (!navigator.onLine || offlineMode) {
+                    item.checked = !item.checked;
+                    queueOfflineChange({type: "checked", userId: dataOwner(), itemId: item.id, checked: item.checked});
+                    cacheItems();
+                    renderItems();
+                    return;
+                }
                 assertResult(await sb.from("pantry_items").update({checked: !item.checked}).eq("user_id", dataOwner()).eq("id", item.id));
                 await loadItems();
             }));
@@ -1166,6 +1331,7 @@
             name.append($("small", "", `${item.quantity} ${item.unit || ""}${pack}${size}${price}${comparison ? " · " + comparison : ""}${deposit}`.trim()));
             const edit = $("button", "quiet-button", "Edit");
             edit.type = "button";
+            edit.disabled = offlineMode || !navigator.onLine;
             edit.setAttribute("aria-label", "Edit " + item.name);
             edit.addEventListener("click", () => openItemDialog(item));
             const flipp = $("a", "flipp-link", "Flipp");
@@ -1177,6 +1343,7 @@
             flipp.setAttribute("aria-label", "Find " + item.name + " on Flipp");
             const remove = $("button", "quiet-button danger", "×");
             remove.type = "button";
+            remove.disabled = offlineMode || !navigator.onLine;
             remove.setAttribute("aria-label", "Remove " + item.name);
             remove.addEventListener("click", () => {
                 if (!window.confirm(`Remove "${item.name}" from this list?`)) return;
@@ -1188,6 +1355,7 @@
             const visual = appearanceIcon(item, "item-icon");
             const appearance = $("button", "quiet-button appearance-button", "Photo / emoji");
             appearance.type = "button";
+            appearance.disabled = offlineMode || !navigator.onLine;
             appearance.setAttribute("aria-label", "Change photo or emoji for " + item.name);
             appearance.addEventListener("click", () => openAppearance(item, "pantry_items"));
             const credit = appearanceCredit(item);
@@ -1217,6 +1385,17 @@
             const name = get("itemName").value.trim();
             if (!name) throw new Error("Enter an item name.");
             const remembered = findMemory(name);
+            if (!activeId) throw new Error("Create or select a list before adding items.");
+            if (!navigator.onLine || offlineMode) {
+                const item = {id: crypto.randomUUID(), user_id: dataOwner(), list_id: activeId, name, quantity: 1, unit: "", checked: false, ...itemDefaults(name)};
+                queueOfflineChange({type: "add", item});
+                items.push(item);
+                cacheItems();
+                get("itemName").value = "";
+                renderItems();
+                get("itemName").focus();
+                return;
+            }
             assertResult(await sb.from("pantry_items").insert({user_id: dataOwner(), list_id: activeId, name, ...itemDefaults(name)}));
             get("itemName").value = "";
             await loadItems();
@@ -1742,9 +1921,17 @@
     }, "historyStatus"));
 
     run(async () => {
-        const result = await sb.auth.getUser();
-        if (result.error && result.error.name !== "AuthSessionMissingError") throw new Error(result.error.message);
-        user = result.data?.user;
+        let result;
+        try {
+            result = await sb.auth.getUser();
+            if (result.error && result.error.name !== "AuthSessionMissingError") throw new Error(result.error.message);
+        } catch (error) {
+            const session = await sb.auth.getSession();
+            user = session.data?.session?.user;
+            if (!user) throw error;
+            setOfflineMode(true);
+        }
+        user ||= result.data?.user;
         if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; get("stockButton").disabled = true; get("householdButton").disabled = true; renderPage(); return; }
         await loadHousehold();
         const request = new URL(location.href);
@@ -1767,12 +1954,36 @@
         region = localStorage.getItem("pantry_region_" + user.id) || "";
         get("regionSelect").value = window.pantryPricing.regions[region] ? region : "";
         if (!get("regionSelect").value) region = "";
-        await loadDepositRates();
+        try { await loadDepositRates(); }
+        catch (error) {
+            if (!offlineMode && navigator.onLine) throw error;
+            depositRates = [];
+            setOfflineMode(true);
+        }
         await loadLists();
-        await loadPriceMemory();
-        await loadStock();
-        await loadFrequent();
+        try { await loadPriceMemory(); }
+        catch (error) {
+            if (!offlineMode && navigator.onLine) throw error;
+            priceMemory = [];
+            setOfflineMode(true);
+        }
+        try { await loadStock(); }
+        catch (error) {
+            if (!offlineMode && navigator.onLine) throw error;
+            stock = []; restockTargets = [];
+            renderStock();
+            setOfflineMode(true);
+        }
+        try { await loadFrequent(); }
+        catch (error) {
+            if (!offlineMode && navigator.onLine) throw error;
+            frequent = [];
+            renderSuggestions();
+            setOfflineMode(true);
+        }
         renderPage();
+        renderOfflineStatus();
+        if (navigator.onLine && (offlineMode || offlineQueue().length)) await syncOfflineQueue();
         let lastStockDate = new Date().toDateString();
         setInterval(() => {
             const today = new Date().toDateString();

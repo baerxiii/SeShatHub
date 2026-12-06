@@ -10,6 +10,10 @@ async function run() {
         window.confirm = () => true;
         localStorage.removeItem("pantry_region_user");
         localStorage.removeItem("pantry_workspace_user");
+        if (window.forceOfflineStartup) {
+            Object.defineProperty(navigator, "onLine", {configurable:true,value:false});
+            window.failOfflineReads = true;
+        }
         sessionStorage.removeItem("seshat_pantry_pending_trip_user");
         sessionStorage.removeItem("seshat_pantry_pending_scope_user");
         window.household = null;
@@ -45,7 +49,10 @@ async function run() {
         window.objects = {};
         window.calls = [];
         window.seshat = {supabase:{
-            auth:{getUser:async () => ({data:{user:{id:"user"}},error:null})},
+            auth:{getUser:async () => window.forceOfflineStartup
+                ? ({data:{user:null},error:{name:"AuthRetryableFetchError",message:"Failed to fetch"}})
+                : ({data:{user:{id:"user"}},error:null}),
+                getSession:async () => ({data:{session:{user:{id:"user"}}},error:null})},
             storage:{from:() => ({
                 upload:async (path, file) => { window.objects[path] = file.name; return {error:null}; },
                 createSignedUrl:async path => ({data:{signedUrl:path.endsWith("/receipt.jpg") ? "https://example.test/" + path : "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="},error:null}),
@@ -66,6 +73,9 @@ async function run() {
                     order:() => query,
                     then:(resolve,reject) => {
                         const rows = window.rows[table];
+                        if (window.failOfflineReads && op === "select" && ["pantry_lists","pantry_items"].includes(table)) {
+                            return Promise.resolve({data:null,error:{message:"Failed to fetch"}}).then(resolve,reject);
+                        }
                         const matches = rows.filter(row => filters.every(([key,v,not]) => {
                             const actual = key.startsWith("pantry_trips.")
                                 ? window.rows.pantry_trips.find(trip => trip.id === row.trip_id)?.[key.slice(13)]
@@ -96,7 +106,9 @@ async function run() {
                             }
                         }
                         if (op === "upsert") {
-                            const prior = table === "pantry_restock_targets"
+                            const prior = table === "pantry_items"
+                                ? rows.find(row => row.id === value.id)
+                                : table === "pantry_restock_targets"
                                 ? rows.find(row => row.user_id === value.user_id && (row.household_id ?? null) === (value.household_id ?? null) && row.name_key === value.name_key && row.unit_key === value.unit_key && row.barcode === value.barcode)
                                 : rows.find(row => row.user_id === value.user_id && row.region === value.region && row.name_key === value.name_key);
                             if (prior) Object.assign(prior,value); else rows.push({...value});
@@ -149,14 +161,53 @@ async function run() {
     };
     const frame = document.createElement("iframe");
     document.body.append(frame);
+    localStorage.setItem("seshat_pantry_offline_v1_user_personal_lists", JSON.stringify([{id:"list-1",user_id:"user",name:"Weekly"}]));
+    localStorage.setItem("seshat_pantry_offline_v1_user_personal_items_list-1", JSON.stringify([
+        {id:"item-1",user_id:"user",list_id:"list-1",name:"Milk",quantity:1,unit:"",checked:false},
+        {id:"item-2",user_id:"user",list_id:"list-1",name:"Bread",quantity:1,unit:"",checked:false}
+    ]));
+    localStorage.removeItem("seshat_pantry_offline_v1_user_queue");
     frame.srcdoc = source.replace("<head>", '<head><base href="../">').replace(
-        /<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/@supabase\/supabase-js@2"><\/script>\s*<script src="seshat-core\.js"><\/script>\s*<script src="pantry-pricing\.js[^"]*"><\/script>\s*<script src="pantry\.js[^"]*"><\/script>/,
-        '<script>(' + setup.toString() + ')();<\/script><script>' + pricing + '<\/script><script>' + js + '<\/script>'
+        /<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/@supabase\/supabase-js@2"[^>]*><\/script>\s*<script src="seshat-core\.js"><\/script>\s*<script src="pantry-pricing\.js[^"]*"><\/script>\s*<script src="pantry\.js[^"]*"><\/script>/,
+        '<script>window.forceOfflineStartup=true;(' + setup.toString() + ')();<\/script><script>' + pricing + '<\/script><script>' + js + '<\/script>'
     );
     await new Promise(resolve => frame.onload = resolve);
     const win = frame.contentWindow, doc = frame.contentDocument, get = id => doc.getElementById(id);
     await wait(() => get("neededItems").querySelectorAll(".item").length === 2,"items loaded");
+    check(get("offlineStatus").textContent.includes("Offline — showing the last saved list"),"cached signed-in session opens the saved list offline");
     check(get("neededItems").querySelector(".item-icon").textContent === "🥛","generic item gets an automatic emoji");
+    win.forceOfflineStartup = false;
+    win.failOfflineReads = false;
+    Object.defineProperty(win.navigator, "onLine", {configurable:true,value:true});
+    win.dispatchEvent(new win.Event("online"));
+    await wait(() => get("offlineStatus").hidden,"initial offline state clears after reconnect");
+    Object.defineProperty(win.navigator, "onLine", {configurable:true,value:false});
+    win.dispatchEvent(new win.Event("offline"));
+    win.failOfflineReads = true;
+    get("refreshWorkspace").click();
+    await wait(() => get("offlineStatus").textContent.includes("Offline — showing the last saved list"),"cached list shown while offline");
+    await new Promise(resolve => setTimeout(resolve, 50));
+    check(get("neededItems").querySelectorAll(".item").length === 2,"offline cache preserves existing list items");
+    get("itemName").value = "Offline apples";
+    get("addItemForm").requestSubmit();
+    await wait(() => get("neededItems").textContent.includes("Offline apples"),"offline item added locally");
+    check(!win.rows.pantry_items.some(item => item.name === "Offline apples"),"offline add is queued rather than sent");
+    const offlineRow = [...doc.querySelectorAll(".item")].find(row => row.querySelector(".item-name").textContent.includes("Offline apples"));
+    check(!!offlineRow,"offline item is rendered");
+    check(offlineRow.querySelector(".item-name small").textContent.startsWith("1"),"offline item gets the default quantity");
+    check(!!offlineRow.querySelector(".check"),"offline row has a check button");
+    offlineRow.querySelector(".check").click();
+    await wait(() => get("checkedItems").textContent.includes("Offline apples"),"offline item checked off locally");
+    check(JSON.parse(win.localStorage.getItem("seshat_pantry_offline_v1_user_queue")).length === 2,"offline changes persisted to queue");
+    win.failOfflineReads = false;
+    Object.defineProperty(win.navigator, "onLine", {configurable:true,value:true});
+    win.dispatchEvent(new win.Event("online"));
+    await wait(() => win.rows.pantry_items.some(item => item.name === "Offline apples" && item.checked)
+        && !JSON.parse(win.localStorage.getItem("seshat_pantry_offline_v1_user_queue")).length,"offline changes sync on reconnect");
+    await wait(() => get("offlineStatus").hidden && !!get("neededItems").querySelector('[aria-label="Change photo or emoji for Milk"]'),"online refresh finishes");
+    const syncedOfflineItem = [...doc.querySelectorAll(".item")].find(row => row.querySelector(".item-name").textContent.includes("Offline apples"));
+    syncedOfflineItem.querySelector('[aria-label="Remove Offline apples"]').click();
+    await wait(() => !win.rows.pantry_items.some(item => item.name === "Offline apples"),"remove offline test item");
     get("neededItems").querySelector('[aria-label="Change photo or emoji for Milk"]').click();
     get("appearanceBarcode").value = "123";
     get("lookupBarcode").click();
