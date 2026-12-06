@@ -10,7 +10,7 @@
     <link rel="icon" href="pantry-icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="pantry-apple-touch-icon.png">
     <title>SeShat Pantry</title>
-    <link rel="stylesheet" href="pantry.css?v=20261205j">
+    <link rel="stylesheet" href="pantry.css?v=20261206a">
 </head>
 <body>
 <header class="topbar">
@@ -147,6 +147,27 @@
     </form>
 </dialog>
 
+<dialog id="appearanceDialog" aria-labelledby="appearanceHeading">
+    <form id="appearanceForm" class="dialog-body">
+        <div class="dialog-heading"><h2 id="appearanceHeading">Item photo or emoji</h2><button id="closeAppearance" class="icon-button" type="button" aria-label="Close">×</button></div>
+        <p id="appearanceItemName" class="muted"></p>
+        <label>Fallback emoji <select id="appearanceEmoji">
+            <option value="">Automatic by item name</option><option>🥫</option><option>🥛</option><option>🍞</option><option>🥚</option><option>🧀</option><option>🥩</option><option>🐟</option><option>🥦</option><option>🍎</option><option>🍚</option><option>🍝</option><option>🧃</option><option>🧴</option><option>🧻</option><option>🧼</option><option>📦</option>
+        </select></label>
+        <label>Barcode <input id="appearanceBarcode" inputmode="numeric" maxlength="14" placeholder="Enter UPC or EAN"></label>
+        <p class="hint">Looking up a barcode sends it to Open Food Facts. Check the product before using its photo.</p>
+        <div class="appearance-actions"><button id="lookupBarcode" class="secondary" type="button">Look up barcode</button><button id="scanBarcode" class="secondary" type="button">Scan with camera</button></div>
+        <video id="barcodeVideo" playsinline muted hidden></video>
+        <button id="stopBarcode" class="secondary" type="button" hidden>Stop camera</button>
+        <div id="productResult" hidden></div>
+        <label>Or upload your own photo <input id="appearanceFile" type="file" accept="image/jpeg,image/png,image/webp"></label>
+        <p class="hint">JPEG, PNG or WebP up to 10 MB. Your photo is stored privately in your Supabase account.</p>
+        <button id="removeAppearancePhoto" class="secondary" type="button">Remove current photo</button>
+        <p id="appearanceStatus" role="status" aria-live="polite"></p>
+        <button id="saveAppearance" class="primary" type="submit">Save appearance</button>
+    </form>
+</dialog>
+
 <dialog id="checkoutDialog" aria-labelledby="checkoutHeading">
     <form id="checkoutForm" class="dialog-body">
         <div class="dialog-heading"><div><p class="eyebrow">CHECKOUT</p><h2 id="checkoutHeading">Review your trip</h2></div><button id="closeCheckout" class="icon-button" type="button" aria-label="Close checkout">×</button></div>
@@ -219,6 +240,6 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="seshat-core.js"></script>
 <script src="pantry-pricing.js?v=20261205h"></script>
-<script src="pantry.js?v=20261205j"></script>
+<script src="pantry.js?v=20261206a"></script>
 </body>
 </html>

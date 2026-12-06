@@ -30,6 +30,26 @@ Select an item to expand its controls and optionally record its container size
 `supabase/migrations/20261205050000_pantry_stock_container_size.sql` in the
 Supabase SQL Editor after the earlier pantry stock migrations.
 
+For item photos and emoji, apply
+`supabase/migrations/20261206000000_pantry_item_appearance.sql` after all
+earlier Pantry migrations. On a shopping list or expanded pantry item, choose
+**Photo / emoji**. Generic items get an automatic emoji; you can choose a
+different one, or upload your own JPEG, PNG or WebP (up to 10 MB). Only upload
+photos you have the right to use. Uploads are stored in the private
+`pantry-item-photos` bucket. Replaced or removed photos are not automatically
+deleted from storage because other items may still use them.
+
+Optionally enter a UPC/EAN barcode or scan it with a supported browser and
+camera, then look it up and confirm the product before saving. Camera scanning
+requires a secure context and permission; manual entry works without it. The
+lookup sends the barcode to Open Food Facts; loading its product image also
+contacts its image servers. Coverage is incomplete and photos can be missing
+or unavailable, so an emoji is always used as a fallback. Product images are
+from Open Food Facts contributors under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/);
+the product link gives source and contributor information. Product packaging
+may carry separate rights. The confirmed appearance follows a stock item to a
+shopping list and a checked list item through checkout into stock.
+
 Use **Add from food recipe** or **Add from household recipe** on a shopping
 list to select ingredients from your saved recipes. Ingredients already in
 your house pantry are unchecked by default; review the selection before adding.

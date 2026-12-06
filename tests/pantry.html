@@ -17,6 +17,11 @@ async function run() {
         }});
         window.fetch = async url => {
             window.locationRequests.push(String(url));
+            if (String(url).includes("openfoodfacts.org")) {
+                if (window.lookupFailure) return {ok:false,status:503};
+                if (String(url).includes("00000000")) return {ok:true,json:async () => ({status:0})};
+                return {ok:true,json:async () => ({status:1,product:{brands:"Example",product_name:"Milk",quantity:"1 L",image_front_small_url:"https://images.openfoodfacts.org/images/products/example.jpg"}})};
+            }
             return {ok:true,json:async () => ({address:{country_code:"ca","ISO3166-2-lvl4":"CA-BC"}})};
         };
         window.rows = {
@@ -39,7 +44,8 @@ async function run() {
             auth:{getUser:async () => ({data:{user:{id:"user"}},error:null})},
             storage:{from:() => ({
                 upload:async (path, file) => { window.objects[path] = file.name; return {error:null}; },
-                createSignedUrl:async path => ({data:{signedUrl:"https://example.test/" + path},error:null})
+                createSignedUrl:async path => ({data:{signedUrl:path.endsWith("/receipt.jpg") ? "https://example.test/" + path : "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="},error:null}),
+                remove:async paths => { paths.forEach(path => delete window.objects[path]); return {error:null}; }
             })},
             from:table => {
                 let op = "select", value, filters = [];
@@ -112,10 +118,55 @@ async function run() {
     await new Promise(resolve => frame.onload = resolve);
     const win = frame.contentWindow, doc = frame.contentDocument, get = id => doc.getElementById(id);
     await wait(() => get("neededItems").querySelectorAll(".item").length === 2,"items loaded");
+    check(get("neededItems").querySelector(".item-icon").textContent === "🥛","generic item gets an automatic emoji");
+    get("neededItems").querySelector('[aria-label="Change photo or emoji for Milk"]').click();
+    get("appearanceBarcode").value = "123";
+    get("lookupBarcode").click();
+    check(get("appearanceStatus").textContent.includes("digit"),"invalid barcode rejected");
+    get("appearanceBarcode").value = "00000000";
+    get("lookupBarcode").click();
+    await wait(() => get("appearanceStatus").textContent.includes("No product found"),"missing product reported");
+    win.lookupFailure = true;
+    get("appearanceBarcode").value = "123456789012";
+    get("lookupBarcode").click();
+    await wait(() => get("appearanceStatus").textContent.includes("failed"),"lookup failure reported");
+    win.lookupFailure = false;
+    get("lookupBarcode").click();
+    await wait(() => !get("productResult").hidden,"product lookup");
+    check(!win.rows.pantry_items[0].appearance,"lookup does not save before confirmation");
+    get("appearanceForm").requestSubmit();
+    await wait(() => get("appearanceStatus").textContent.includes("confirm the barcode"),"unconfirmed barcode rejected");
+    check(get("appearanceDialog").open && !win.rows.pantry_items[0].appearance,"unconfirmed barcode is not saved");
+    get("productResult").querySelector("button").click();
+    get("appearanceEmoji").value = "🥛";
+    get("appearanceForm").requestSubmit();
+    await wait(() => !get("appearanceDialog").open,"confirmed appearance saved");
+    check(win.rows.pantry_items[0].appearance.barcode === "123456789012" && win.rows.pantry_items[0].appearance.image_url.includes("openfoodfacts.org"),"confirmed barcode and photo saved");
+    check(get("neededItems").querySelector(".appearance-credit"),"product image attribution displayed");
+    check(get("neededItems").querySelector(".item-icon").textContent === "🥛","unavailable product photo falls back to emoji");
+    get("neededItems").querySelector('[aria-label="Change photo or emoji for Milk"]').click();
+    const photo = new win.File(["picture"],"milk.jpg",{type:"image/jpeg"});
+    const photoTransfer = new win.DataTransfer(); photoTransfer.items.add(photo);
+    get("appearanceFile").files = photoTransfer.files;
+    get("appearanceForm").requestSubmit();
+    await wait(() => !get("appearanceDialog").open,"uploaded appearance saved");
+    check(win.rows.pantry_items[0].appearance.photo_path && !win.rows.pantry_items[0].appearance.image_url && win.rows.pantry_items[0].appearance.barcode === "123456789012","upload overrides the product image and retains its barcode");
+    await wait(() => get("neededItems").querySelector(".item-icon img"),"private photo displayed");
+    get("neededItems").querySelector('[aria-label="Change photo or emoji for Milk"]').click();
+    get("removeAppearancePhoto").click();
+    get("appearanceForm").requestSubmit();
+    await wait(() => !get("appearanceDialog").open,"photo removal saved");
+    check(!win.rows.pantry_items[0].appearance.photo_path && !win.rows.pantry_items[0].appearance.barcode,"photo and identity removed");
+    win.locationRequests.length = 0;
     check(get("stockSummaryCount").textContent === "1" && get("stockLowCount").textContent === "1","pantry summary counts");
     get("stockButton").click();
     await wait(() => !get("stockPage").hidden,"house pantry page opens");
     check(get("listView").hidden && get("stockItems").querySelector(".stock-card"),"pantry page shows stocked items instead of the shopping list");
+    get("stockItems").querySelector('[aria-label="Change photo or emoji for Rice"]').click();
+    get("appearanceEmoji").value = "🍚";
+    get("appearanceForm").requestSubmit();
+    await wait(() => !get("appearanceDialog").open,"stock emoji saved");
+    check(win.rows.pantry_stock[0].appearance.emoji === "🍚","stock appearance persisted");
     let stockCard = get("stockItems").querySelector(".stock-card");
     check(!stockCard.open && stockCard.textContent.includes("1 bag on hand"),"pantry entry starts collapsed with quantity visible");
     stockCard.querySelector("summary").click();
@@ -231,7 +282,7 @@ async function run() {
     await wait(() => get("checkoutStatus").textContent.includes("Connection lost"),"lost response");
     check(win.rows.pantry_items.length === 2,"only checked item removed");
     check(win.rows.pantry_trips.length === 1,"trip recorded");
-    check(Object.keys(win.objects).length === 1,"receipt uploaded");
+    check(Object.values(win.objects).filter(name => name === "receipt.jpg").length === 1,"receipt uploaded");
     get("checkoutForm").requestSubmit();
     await wait(() => !get("checkoutDialog").open,"retry succeeds");
     check(win.rows.pantry_trips.length === 1,"retry does not duplicate trip");
@@ -297,6 +348,7 @@ async function run() {
     await wait(() => !get("stockPage").hidden,"reopen house pantry");
     get("addLowItems").click();
     await wait(() => win.rows.pantry_items.some(item => item.name === "Rice") && get("stockStatus").textContent.includes("Added"),"add low-stock pantry item to shopping list");
+    check(win.rows.pantry_items.find(item => item.name === "Rice").appearance.emoji === "🍚","stock appearance follows item to list");
     get("backToList").click();
     await wait(() => !get("listView").hidden,"return to list after restocking");
     get("itemName").value = "cola";

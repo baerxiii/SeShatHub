@@ -11,6 +11,7 @@
         return;
     }
     const bucket = sb.storage.from("pantry-receipts");
+    const photoBucket = sb.storage.from("pantry-item-photos");
     const $ = (tag, className, text) => {
         const el = document.createElement(tag);
         if (className) el.className = className;
@@ -51,6 +52,255 @@
         } finally { busy = false; }
     }
     const activeList = () => lists.find(list => list.id === activeId);
+
+    function itemEmoji(name) {
+        const text = String(name || "").toLowerCase();
+        const categories = [
+            [/\b(milk|cream|yogurt|yoghurt)\b/, "🥛"], [/\b(bread|bun|bagel|toast)\b/, "🍞"],
+            [/\b(egg|eggs)\b/, "🥚"], [/\b(cheese)\b/, "🧀"],
+            [/\b(chicken|beef|pork|meat)\b/, "🥩"], [/\b(fish|salmon|tuna)\b/, "🐟"],
+            [/\b(apple|banana|orange|fruit|berries)\b/, "🍎"],
+            [/\b(broccoli|carrot|lettuce|vegetable|tomato|tomatoes)\b/, "🥦"],
+            [/\b(rice|grain)\b/, "🍚"], [/\b(pasta|noodle|spaghetti)\b/, "🍝"],
+            [/\b(juice|soda|drink)\b/, "🧃"], [/\b(soap|detergent)\b/, "🧼"],
+            [/\b(shampoo|lotion)\b/, "🧴"], [/\b(toilet paper|tissue)\b/, "🧻"],
+            [/\b(beans|soup|canned)\b/, "🥫"]
+        ];
+        return categories.find(([pattern]) => pattern.test(text))?.[1] || "📦";
+    }
+    function foodImageUrl(value) {
+        try {
+            const url = new URL(value);
+            return url.protocol === "https:" && url.hostname === "images.openfoodfacts.org" ? url.href : "";
+        } catch { return ""; }
+    }
+    function appearanceIcon(entry, className) {
+        const appearance = entry.appearance || {};
+        const icon = $("span", className, appearance.emoji || itemEmoji(entry.name));
+        icon.setAttribute("aria-hidden", "true");
+        const showImage = url => {
+            if (!url || !icon.isConnected) return;
+            const image = $("img");
+            image.alt = "";
+            image.loading = "lazy";
+            image.addEventListener("load", () => icon.replaceChildren(image));
+            image.src = url;
+        };
+        if (typeof appearance.photo_path === "string" && appearance.photo_path.startsWith(user.id + "/")) {
+            photoBucket.createSignedUrl(appearance.photo_path, 3600).then(result => {
+                if (result.error) { console.error("Pantry item photo:", result.error); return; }
+                showImage(result.data?.signedUrl);
+            }).catch(error => console.error("Pantry item photo:", error));
+        } else {
+            const url = foodImageUrl(appearance.image_url);
+            if (url) setTimeout(() => showImage(url), 0);
+        }
+        return icon;
+    }
+    function appearanceCredit(entry) {
+        const appearance = entry.appearance || {};
+        if (appearance.photo_path || !foodImageUrl(appearance.image_url) || !/^\d{8,14}$/.test(appearance.barcode || "")) return null;
+        const credit = $("span", "appearance-credit");
+        const link = $("a", "", "Photo: Open Food Facts contributors");
+        link.href = "https://world.openfoodfacts.org/product/" + appearance.barcode;
+        link.target = "_blank"; link.rel = "noopener noreferrer";
+        const license = $("a", "", "CC BY-SA 3.0");
+        license.href = "https://creativecommons.org/licenses/by-sa/3.0/";
+        license.target = "_blank"; license.rel = "noopener noreferrer";
+        credit.append(link, document.createTextNode(" · "), license);
+        return credit;
+    }
+
+    let appearanceTarget = null, appearanceDraft = {}, lookupVersion = 0, cameraVersion = 0, cameraStream = null, scanTimer = null, savingAppearance = false;
+    function stopCamera() {
+        cameraVersion++;
+        clearTimeout(scanTimer);
+        scanTimer = null;
+        if (cameraStream) cameraStream.getTracks().forEach(track => track.stop());
+        cameraStream = null;
+        get("barcodeVideo").srcObject = null;
+        get("barcodeVideo").hidden = true;
+        get("stopBarcode").hidden = true;
+    }
+    function openAppearance(entry, table) {
+        appearanceTarget = {id: entry.id, table};
+        appearanceDraft = {...(entry.appearance || {})};
+        get("appearanceItemName").textContent = entry.name;
+        get("appearanceEmoji").value = appearanceDraft.emoji || "";
+        get("appearanceBarcode").value = appearanceDraft.barcode || "";
+        get("appearanceFile").value = "";
+        get("productResult").replaceChildren();
+        get("productResult").hidden = true;
+        showMessage("appearanceStatus", "");
+        get("appearanceDialog").showModal();
+    }
+    get("closeAppearance").addEventListener("click", () => get("appearanceDialog").close());
+    get("appearanceDialog").addEventListener("cancel", event => { if (savingAppearance) event.preventDefault(); });
+    get("appearanceDialog").addEventListener("close", () => {
+        lookupVersion++;
+        stopCamera();
+        appearanceTarget = null;
+    });
+    get("appearanceBarcode").addEventListener("input", () => {
+        lookupVersion++;
+        get("productResult").replaceChildren();
+        get("productResult").hidden = true;
+    });
+    get("stopBarcode").addEventListener("click", stopCamera);
+    get("scanBarcode").addEventListener("click", async () => {
+        if (!("BarcodeDetector" in window) || !navigator.mediaDevices?.getUserMedia) {
+            showMessage("appearanceStatus", "Camera barcode scanning is unavailable here. Enter the barcode instead.", true);
+            return;
+        }
+        stopCamera();
+        const version = cameraVersion;
+        try {
+            const detector = new BarcodeDetector();
+            const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "environment"}, audio: false});
+            if (version !== cameraVersion || !get("appearanceDialog").open) { stream.getTracks().forEach(track => track.stop()); return; }
+            cameraStream = stream;
+            const video = get("barcodeVideo");
+            video.srcObject = stream; video.hidden = false; get("stopBarcode").hidden = false;
+            await video.play();
+            if (version !== cameraVersion) return;
+            showMessage("appearanceStatus", "Point the camera at the barcode.");
+            const scan = async () => {
+                if (version !== cameraVersion || !cameraStream) return;
+                try {
+                    const codes = await detector.detect(video);
+                    if (version !== cameraVersion || !cameraStream) return;
+                    const code = codes.find(item => /^\d{8,14}$/.test(item.rawValue));
+                    if (code) {
+                        get("appearanceBarcode").value = code.rawValue;
+                        get("appearanceBarcode").dispatchEvent(new Event("input"));
+                        stopCamera();
+                        showMessage("appearanceStatus", "Barcode scanned. Look it up to confirm the product.");
+                        return;
+                    }
+                    scanTimer = setTimeout(scan, 250);
+                } catch (error) {
+                    if (version !== cameraVersion) return;
+                    stopCamera();
+                    console.error("Barcode scanner:", error);
+                    showMessage("appearanceStatus", "Unable to scan. Enter the barcode instead.", true);
+                }
+            };
+            scan();
+        } catch (error) {
+            if (version !== cameraVersion) return;
+            stopCamera();
+            console.error("Barcode camera:", error);
+            showMessage("appearanceStatus", "Camera unavailable or permission denied. Enter the barcode instead.", true);
+        }
+    });
+    get("lookupBarcode").addEventListener("click", async () => {
+        const barcode = get("appearanceBarcode").value.trim();
+        if (!/^(?:\d{8}|\d{12,14})$/.test(barcode)) {
+            showMessage("appearanceStatus", "Enter an 8, 12, 13 or 14 digit UPC/EAN barcode.", true);
+            return;
+        }
+        const version = ++lookupVersion;
+        get("productResult").replaceChildren(); get("productResult").hidden = true;
+        showMessage("appearanceStatus", "Looking up product...");
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        try {
+            const url = new URL("https://world.openfoodfacts.org/api/v2/product/" + barcode + ".json");
+            url.searchParams.set("fields", "product_name,brands,quantity,image_front_small_url");
+            const response = await fetch(url, {signal: controller.signal});
+            if (!response.ok) throw new Error("Product lookup failed (" + response.status + ").");
+            const data = await response.json();
+            if (version !== lookupVersion || !get("appearanceDialog").open) return;
+            if (data.status !== 1 || !data.product) {
+                showMessage("appearanceStatus", "No product found. Try another barcode or upload a photo.", true);
+                return;
+            }
+            const product = data.product;
+            const result = get("productResult");
+            result.append($("p", "", [product.brands, product.product_name, product.quantity].filter(Boolean).join(" · ") || "Unnamed product"));
+            const imageUrl = foodImageUrl(product.image_front_small_url);
+            if (imageUrl) {
+                const image = $("img", "product-preview");
+                image.alt = "Product photo"; image.src = imageUrl;
+                result.append(image);
+            }
+            const link = $("a", "", "View product and image attribution on Open Food Facts");
+            link.href = "https://world.openfoodfacts.org/product/" + barcode;
+            link.target = "_blank"; link.rel = "noopener noreferrer";
+            result.append(link);
+            const confirm = $("button", "secondary", "Use this product");
+            confirm.type = "button";
+            confirm.addEventListener("click", () => {
+                appearanceDraft.barcode = barcode;
+                delete appearanceDraft.photo_path;
+                if (imageUrl) appearanceDraft.image_url = imageUrl;
+                else delete appearanceDraft.image_url;
+                get("appearanceFile").value = "";
+                showMessage("appearanceStatus", imageUrl ? "Product selected. Save to apply it." : "Product selected; no photo is available. The emoji will be used.");
+            });
+            result.append(confirm); result.hidden = false;
+            showMessage("appearanceStatus", "Confirm this is the right product.");
+        } catch (error) {
+            if (version !== lookupVersion || !get("appearanceDialog").open) return;
+            console.error("Product lookup:", error);
+            showMessage("appearanceStatus", "Product lookup failed or timed out. Try again or upload a photo.", true);
+        } finally { clearTimeout(timeout); }
+    });
+    get("removeAppearancePhoto").addEventListener("click", () => {
+        delete appearanceDraft.photo_path;
+        delete appearanceDraft.image_url;
+        delete appearanceDraft.barcode;
+        get("appearanceBarcode").value = "";
+        get("appearanceFile").value = "";
+        lookupVersion++;
+        get("productResult").hidden = true;
+        showMessage("appearanceStatus", "Photo removed. Save to apply this change.");
+    });
+    get("appearanceForm").addEventListener("submit", event => {
+        event.preventDefault();
+        run(async () => {
+            savingAppearance = true;
+            get("closeAppearance").disabled = true;
+            get("saveAppearance").disabled = true;
+            try {
+                const target = appearanceTarget;
+                if (!target) throw new Error("Open an item before saving its appearance.");
+                if (get("appearanceBarcode").value.trim() !== (appearanceDraft.barcode || "")) {
+                    throw new Error("Look up and confirm the barcode, or use Remove current photo to clear it.");
+                }
+                const file = get("appearanceFile").files[0];
+                const appearance = {...appearanceDraft};
+                if (get("appearanceEmoji").value) appearance.emoji = get("appearanceEmoji").value;
+                else delete appearance.emoji;
+                if (file) {
+                    const extension = {"image/jpeg":"jpg", "image/png":"png", "image/webp":"webp"}[file.type];
+                    if (!extension || file.size > 10485760) throw new Error("Choose a JPEG, PNG or WebP photo no larger than 10 MB.");
+                    const path = `${user.id}/${crypto.randomUUID()}.${extension}`;
+                    assertResult(await photoBucket.upload(path, file, {contentType: file.type}));
+                    appearance.photo_path = path;
+                    delete appearance.image_url;
+                }
+                const result = await sb.from(target.table).update({appearance}).eq("user_id", user.id).eq("id", target.id);
+                if (result.error) {
+                    if (file) throw new Error("The photo uploaded, but the item update could not be confirmed. Reload to check; the photo remains in private storage. " + (result.error.message || ""));
+                    if (["PGRST204", "42703"].includes(result.error.code)) throw new Error("Apply the pantry item appearance migration in Supabase before saving.");
+                    assertResult(result);
+                }
+                get("appearanceDialog").close();
+                try {
+                    if (target.table === "pantry_stock") await loadStock();
+                    else await loadItems();
+                } catch (error) {
+                    console.error("Pantry:", error);
+                    showMessage(target.table === "pantry_stock" ? "stockStatus" : "status", "Appearance saved, but could not refresh. Please reload the page.", true);
+                }
+            } finally {
+                savingAppearance = false;
+                get("closeAppearance").disabled = false;
+                get("saveAppearance").disabled = false;
+            }
+        }, "appearanceStatus");
+    });
     function openDrawer() { get("drawer").showModal(); get("openDrawer").setAttribute("aria-expanded", "true"); }
     get("drawer").addEventListener("close", () => get("openDrawer").setAttribute("aria-expanded", "false"));
     get("openDrawer").addEventListener("click", openDrawer);
@@ -122,7 +372,8 @@
         renderStock();
     }
     const isLow = entry => Number(entry.min_quantity) > 0 && Number(entry.quantity) <= Number(entry.min_quantity);
-    const onList = entry => items.some(item => !item.checked && item.name.trim().toLowerCase() === entry.name.trim().toLowerCase());
+    const onList = entry => items.some(item => !item.checked && item.name.trim().toLowerCase() === entry.name.trim().toLowerCase()
+        && (!entry.appearance?.barcode || !item.appearance?.barcode || entry.appearance.barcode === item.appearance.barcode));
     async function ensureActiveList() {
         if (activeId) return;
         assertResult(await sb.from("pantry_lists").insert({user_id: user.id, name: "Shopping list"}));
@@ -131,7 +382,9 @@
     }
     async function addStockToList(entry) {
         const defaults = itemDefaults(entry.name);
-        assertResult(await sb.from("pantry_items").insert({user_id: user.id, list_id: activeId, name: entry.name, ...defaults, unit: entry.unit || defaults.unit || ""}));
+        const values = {user_id: user.id, list_id: activeId, name: entry.name, ...defaults, unit: entry.unit || defaults.unit || ""};
+        if (entry.appearance && Object.keys(entry.appearance).length) values.appearance = entry.appearance;
+        assertResult(await sb.from("pantry_items").insert(values));
     }
     function assertStockResult(result) {
         if (result.error && ["PGRST204", "42703"].includes(result.error.code) && /container_size/i.test(result.error.message || "")) {
@@ -161,8 +414,7 @@
                 else expandedStock.delete(entry.id);
             });
             const summary = $("summary", "stock-card-summary");
-            const icon = $("span", "stock-card-icon", "🥫");
-            icon.setAttribute("aria-hidden", "true");
+            const icon = appearanceIcon(entry, "stock-card-icon");
             const name = $("div", "stock-card-name", entry.name);
             const description = `${entry.quantity}${entry.unit ? " " + entry.unit : ""} on hand${entry.container_size ? " · " + entry.container_size + " each" : ""}`;
             name.append($("span", "stock-card-quantity", description));
@@ -248,8 +500,15 @@
                 }
             });
             sizeLabel.append(size);
+            const appearance = $("button", "quiet-button", "Photo / emoji");
+            appearance.type = "button";
+            appearance.setAttribute("aria-label", "Change photo or emoji for " + entry.name);
+            appearance.addEventListener("click", () => openAppearance(entry, "pantry_stock"));
+            const credit = appearanceCredit(entry);
             controls.append(stepControls, add, remove);
-            row.append(summary, levels, sizeLabel, controls);
+            row.append(summary, levels, sizeLabel, appearance);
+            if (credit) row.append(credit);
+            row.append(controls);
             box.append(row);
         }
         if (!stock.length) {
@@ -502,7 +761,14 @@
                     await loadItems();
                 });
             });
-            row.append(toggle, name, flipp, edit, remove);
+            const visual = appearanceIcon(item, "item-icon");
+            const appearance = $("button", "quiet-button appearance-button", "Photo / emoji");
+            appearance.type = "button";
+            appearance.setAttribute("aria-label", "Change photo or emoji for " + item.name);
+            appearance.addEventListener("click", () => openAppearance(item, "pantry_items"));
+            const credit = appearanceCredit(item);
+            if (credit) name.append(credit);
+            row.append(toggle, visual, name, flipp, edit, appearance, remove);
             (item.checked ? checked : needed).append(row);
         }
         if (!needed.childElementCount) needed.append($("p", "muted", "Nothing needed right now."));
