@@ -42,6 +42,22 @@ Locations sync with their personal or shared pantry entry. Checkout places
 purchases in an unassigned batch so they are not mixed with stock already in
 a known location; assign the location after checkout.
 
+For restock targets, apply
+`supabase/migrations/20261206040000_pantry_restock_targets.sql` after the
+storage locations migration. Expand an entry to set or clear its optional
+target. The target is shared by entries with the same case-insensitive name
+and unit and the same barcode (or no barcode); quantities are combined across
+dates and locations, including different container sizes. Personal and
+household targets are separate. Changing an item's identity or moving stock
+between workspaces does not move its target.
+
+**Review restock suggestions** shows the amount needed to reach each target
+for items visible in the selected location; totals still include every
+location. Items already on the current shopping list, including the cart,
+are omitted rather than changed. Review, edit, or deselect quantities before
+adding them. Existing low-stock thresholds and the **Add low items** action
+remain independent.
+
 For best-before tracking, first deploy the updated `send-reminders` Edge
 Function (see **Browser push reminders** below), then apply
 `supabase/migrations/20261206010000_pantry_expiry.sql` after the Pantry

@@ -20,6 +20,7 @@
     };
     let user, household = null, householdsReady = false, shared = false;
     let lists = [], items = [], priceMemory = [], frequent = [], stock = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false, taxOverride = false;
+    let restockTargets = [], restockAvailable = true;
     let checkoutId = null, checkoutListId = null, checkoutIds = [], uploadedPath = null, pendingSave = null;
     const pendingKey = () => "seshat_pantry_pending_trip_" + user.id;
     const pendingScopeKey = () => "seshat_pantry_pending_scope_" + user.id;
@@ -96,6 +97,9 @@
         localStorage.setItem("pantry_workspace_" + user.id, shared ? household.id : "personal");
         activeId = null;
         locationFilter = "all";
+        lists = []; items = []; stock = []; restockTargets = [];
+        renderLists();
+        renderItems();
         await refreshWorkspace();
     }
     get("personalWorkspace").addEventListener("click", () => run(() => switchWorkspace(false)));
@@ -502,6 +506,7 @@
             ? assertResult(await sb.from("pantry_items").select("*").eq("user_id", dataOwner()).eq("list_id", activeId).order("created_at")) || []
             : [];
         renderItems();
+        renderStock();
     }
     async function loadPriceMemory() {
         priceMemory = assertResult(await sb.from("pantry_price_memory").select("*").eq("user_id", user.id)) || [];
@@ -545,6 +550,14 @@
     }
     async function loadStock() {
         stock = assertResult(await scopeQuery(sb.from("pantry_stock").select("*").eq("user_id", dataOwner()).order("created_at"))) || [];
+        const result = await scopeQuery(sb.from("pantry_restock_targets").select("*").eq("user_id", dataOwner()));
+        if (result.error && ["PGRST205", "42P01"].includes(result.error.code)) {
+            restockTargets = [];
+            restockAvailable = false;
+        } else {
+            restockTargets = assertResult(result) || [];
+            restockAvailable = true;
+        }
         renderStock();
     }
     let locationFilter = "all";
@@ -594,6 +607,34 @@
     const sameStockItem = (entry, item) => item.name.trim().toLowerCase() === entry.name.trim().toLowerCase()
         && (!entry.appearance?.barcode || !item.appearance?.barcode || entry.appearance.barcode === item.appearance.barcode);
     const onList = entry => items.some(item => !item.checked && sameStockItem(entry, item));
+    const restockIdentity = entry => ({
+        name_key: entry.name.trim().toLowerCase(),
+        unit_key: (entry.unit || "").trim().toLowerCase(),
+        barcode: String(entry.appearance?.barcode || "")
+    });
+    const restockKey = identity => JSON.stringify([identity.name_key, identity.unit_key, identity.barcode]);
+    function restockGroups() {
+        const groups = new Map(), visibleIds = new Set(visibleStock().map(entry => entry.id));
+        for (const entry of stock) {
+            const identity = restockIdentity(entry), key = restockKey(identity);
+            if (!groups.has(key)) groups.set(key, {key, identity, entry, quantity: 0, visible: false});
+            const group = groups.get(key);
+            group.quantity += Number(entry.quantity);
+            group.visible ||= visibleIds.has(entry.id);
+        }
+        for (const target of restockTargets) {
+            const group = groups.get(restockKey(target));
+            if (group) group.target = Number(target.target_quantity);
+        }
+        for (const group of groups.values()) group.quantity = Number(group.quantity.toPrecision(15));
+        return groups;
+    }
+    function restockSuggestions() {
+        return [...restockGroups().values()].filter(group => group.visible && group.target > group.quantity
+            && !items.some(item => sameStockItem(group.entry, item)))
+            .map(group => ({...group, needed: Number((group.target - group.quantity).toPrecision(15))}))
+            .filter(group => group.needed > 0);
+    }
     function lowStockToAdd() {
         const result = [];
         for (const entry of visibleStock()) {
@@ -635,6 +676,10 @@
         box.replaceChildren();
         renderLocations();
         const visible = visibleStock();
+        const groups = restockGroups(), suggestions = restockAvailable ? restockSuggestions() : [];
+        get("restockUnavailable").hidden = restockAvailable;
+        get("reviewRestock").hidden = !suggestions.length;
+        get("reviewRestock").textContent = `Review ${suggestions.length} restock suggestion${suggestions.length === 1 ? "" : "s"}`;
         get("stockCount").textContent = String(stock.length);
         const low = lowStockToAdd();
         get("stockSummaryCount").textContent = String(stock.length);
@@ -753,6 +798,39 @@
                 }
             });
             dateLabel.append(date);
+            const targetLabel = $("label", "stock-level-label stock-size-label", "Restock target (optional)");
+            const targetInput = $("input");
+            const identity = restockIdentity(entry);
+            const group = groups.get(restockKey(identity));
+            targetInput.type = "number"; targetInput.min = "0"; targetInput.step = "any";
+            targetInput.value = group.target ?? "";
+            targetInput.disabled = !restockAvailable;
+            targetInput.setAttribute("aria-label", "Restock target for " + batchName);
+            targetInput.addEventListener("change", () => {
+                const value = targetInput.value === "" ? null : targetInput.valueAsNumber;
+                if (value !== null && (!Number.isFinite(value) || value <= 0)) {
+                    targetInput.value = group.target ?? "";
+                    showMessage("stockStatus", "Enter a positive restock target, or clear it.", true);
+                    return;
+                }
+                run(async () => {
+                    try {
+                        if (value === null) {
+                            let query = sb.from("pantry_restock_targets").delete().eq("user_id", dataOwner());
+                            query = scopeQuery(query).eq("name_key", identity.name_key).eq("unit_key", identity.unit_key).eq("barcode", identity.barcode);
+                            assertResult(await query);
+                        } else {
+                            assertResult(await sb.from("pantry_restock_targets").upsert(
+                                {...scopeFields(), household_id: shared ? household.id : null, ...identity, target_quantity: value},
+                                {onConflict: "user_id,household_id,name_key,unit_key,barcode"}
+                            ));
+                        }
+                        await loadStock();
+                    } catch (error) { targetInput.value = group.target ?? ""; throw error; }
+                }, "stockStatus");
+            });
+            targetLabel.append(targetInput);
+            const targetHint = $("p", "hint", `Combined across batches with the same name, unit and barcode: ${group.quantity}${entry.unit ? " " + entry.unit : ""} on hand.`);
             const locationLabel = $("label", "stock-level-label stock-size-label", "Storage location (optional)");
             const locationInput = $("input");
             locationInput.type = "text";
@@ -782,7 +860,7 @@
             move.addEventListener("click", () => run(() => moveEntry("pantry_stock", entry), "stockStatus"));
             const credit = appearanceCredit(entry);
             controls.append(stepControls, add, remove);
-            row.append(summary, levels, sizeLabel, dateLabel, locationLabel, appearance, move);
+            row.append(summary, levels, sizeLabel, dateLabel, locationLabel, targetLabel, targetHint, appearance, move);
             if (credit) row.append(credit);
             row.append(controls);
             box.append(row);
@@ -801,6 +879,68 @@
         await loadItems();
         showMessage("stockStatus", `Added ${low.length} low item${low.length === 1 ? "" : "s"} to ${activeList().name}.`);
     }, "stockStatus"));
+    let reviewedRestock = [];
+    get("reviewRestock").addEventListener("click", () => run(async () => {
+        await loadItems();
+        await loadStock();
+        reviewedRestock = restockSuggestions();
+        if (!reviewedRestock.length) {
+            showMessage("stockStatus", "No restock suggestions are available. Refresh your pantry and list.");
+            return;
+        }
+        const box = get("restockSuggestions");
+        box.replaceChildren();
+        reviewedRestock.forEach((group, index) => {
+            const row = $("div", "restock-row");
+            const label = group.entry.name + (group.entry.unit ? " (" + group.entry.unit + ")" : "") + (group.identity.barcode ? " · barcode " + group.identity.barcode : "");
+            const include = $("input");
+            include.type = "checkbox"; include.checked = true;
+            include.setAttribute("aria-label", "Include " + label);
+            const description = $("span", "", `${label}: ${group.quantity} on hand, target ${group.target}`);
+            const quantity = $("input");
+            quantity.type = "number"; quantity.min = "0"; quantity.step = "any"; quantity.required = true; quantity.value = group.needed;
+            quantity.dataset.index = String(index);
+            quantity.setAttribute("aria-label", "Quantity to buy for " + label);
+            include.addEventListener("change", () => { quantity.disabled = !include.checked; });
+            row.append(include, description, quantity);
+            box.append(row);
+        });
+        showMessage("restockStatus", "");
+        get("restockDialog").showModal();
+    }, "stockStatus"));
+    get("closeRestock").addEventListener("click", () => get("restockDialog").close());
+    get("restockForm").addEventListener("submit", event => {
+        event.preventDefault();
+        run(async () => {
+            const selected = [...get("restockSuggestions").querySelectorAll('input[type="number"]:not(:disabled)')].map(input => ({
+                group: reviewedRestock[Number(input.dataset.index)], quantity: input.valueAsNumber
+            }));
+            if (!selected.length) throw new Error("Select at least one suggestion.");
+            if (selected.some(item => !Number.isFinite(item.quantity) || item.quantity <= 0)) throw new Error("Enter a positive quantity for each selected item.");
+            await ensureActiveList();
+            await loadItems();
+            await loadStock();
+            const current = new Map(restockSuggestions().map(group => [group.key, group]));
+            if (selected.some(({group}) => !current.has(group.key) || current.get(group.key).needed !== group.needed)) {
+                throw new Error("Stock, targets, or the shopping list changed. Close and review the suggestions again.");
+            }
+            const additions = selected.map(({group, quantity}) => {
+                const entry = current.get(group.key).entry;
+                const values = {user_id: dataOwner(), list_id: activeId, name: entry.name, ...itemDefaults(entry.name), quantity, unit: entry.unit || ""};
+                if (entry.appearance && Object.keys(entry.appearance).length) values.appearance = entry.appearance;
+                return values;
+            });
+            assertResult(await sb.from("pantry_items").insert(additions));
+            get("restockDialog").close();
+            try {
+                await loadItems();
+                showMessage("stockStatus", `Added ${additions.length} restock item${additions.length === 1 ? "" : "s"} to ${activeList().name}.`);
+            } catch (error) {
+                console.error("Pantry:", error);
+                showMessage("stockStatus", "Items were added, but the list could not be refreshed. Refresh before adding more.", true);
+            }
+        }, "restockStatus");
+    });
     get("openStockAdd").addEventListener("click", () => {
         showMessage("stockAddStatus", "");
         if (!get("stockName").value && !get("stockLocation").value && locationFilter.startsWith("place:")) {
