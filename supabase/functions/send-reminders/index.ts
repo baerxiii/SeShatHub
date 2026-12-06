@@ -5,7 +5,7 @@ import { validPushSubscription } from "../_shared/webpush.ts";
 type Reminder = {
   id: string;
   user_id: string;
-  item_type: "task" | "event";
+  item_type: "task" | "event" | "pantry";
   item_id: string;
   due_on: string;
   due_time: string;
@@ -92,7 +92,7 @@ Deno.serve(
               task && !task.completed && task.due_date === reminder.due_on &&
                 "09:00" === reminder.due_time.slice(0, 5),
             );
-          } else {
+          } else if (reminder.item_type === "event") {
             const { data: event, error } = await supabase
               .from("calendar_events")
               .select("title,event_date,start_time")
@@ -107,6 +107,20 @@ Deno.serve(
               event && event.event_date === reminder.due_on &&
                 (event.start_time || "09:00").slice(0, 5) ===
                   reminder.due_time.slice(0, 5),
+            );
+          } else if (reminder.item_type === "pantry") {
+            const { data: batch, error } = await supabase
+              .from("pantry_stock")
+              .select("name,quantity,best_before")
+              .eq("id", reminder.item_id)
+              .eq("user_id", reminder.user_id)
+              .maybeSingle();
+            if (error) throw error;
+            title = batch?.name || null;
+            itemIsCurrent = Boolean(
+              batch && Number(batch.quantity) > 0 &&
+                batch.best_before === reminder.due_on &&
+                reminder.due_time.slice(0, 5) === "23:59",
             );
           }
 
@@ -130,13 +144,16 @@ Deno.serve(
           }
 
           const payload = JSON.stringify({
-            title: title ||
-              (reminder.item_type === "task"
-                ? "Task due soon"
-                : "Event coming up"),
+            title: title || (reminder.item_type === "task"
+              ? "Task due soon"
+              : reminder.item_type === "event"
+              ? "Event coming up"
+              : "Pantry item"),
             body: reminder.item_type === "task"
               ? "Your task is due soon."
-              : "Your event is coming up.",
+              : reminder.item_type === "event"
+              ? "Your event is coming up."
+              : `Best before ${reminder.due_on}.`,
             url: reminder.url,
             tag: `${reminder.item_type}-${reminder.item_id}-${reminder.due_at}`,
           });

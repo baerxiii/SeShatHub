@@ -30,6 +30,25 @@ Select an item to expand its controls and optionally record its container size
 `supabase/migrations/20261205050000_pantry_stock_container_size.sql` in the
 Supabase SQL Editor after the earlier pantry stock migrations.
 
+For best-before tracking, first deploy the updated `send-reminders` Edge
+Function (see **Browser push reminders** below), then apply
+`supabase/migrations/20261206010000_pantry_expiry.sql` after the Pantry
+appearance and push reminder migrations. Add or edit an optional date on a
+house pantry entry. Add separate entries for batches with different dates;
+each entry has its own quantity. Checkout adds purchases without a date to an
+undated entry, never to a dated batch. The pantry flags dates within three days
+and past dates while the quantity is greater than zero. A best-before date is
+not by itself a determination of food safety.
+
+The database schedules a push reminder for 9 a.m. three days before the date,
+using the time zone of the device where the date was saved. If that time has
+passed but the date has not, it schedules the reminder immediately. Deleting a
+batch, removing its date, or setting its quantity to zero cancels its reminder.
+Push requires the existing sender and Cron setup and notifications enabled on
+each device in Settings; see **Browser push reminders** below. Updating the
+date from a device in a different time zone changes the reminder time zone.
+Already-past dates are flagged in the app, but do not generate push reminders.
+
 For item photos and emoji, apply
 `supabase/migrations/20261206000000_pantry_item_appearance.sql` after all
 earlier Pantry migrations. On a shopping list or expanded pantry item, choose

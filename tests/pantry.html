@@ -66,6 +66,9 @@ async function run() {
                         if (table === "pantry_stock" && op === "update" && window.failStockSize && "container_size" in value) {
                             return Promise.resolve({data:null,error:{code:"PGRST204",message:"Could not find container_size"}}).then(resolve,reject);
                         }
+                        if (table === "pantry_stock" && op === "update" && window.failStockExpiry && "best_before" in value) {
+                            return Promise.resolve({data:null,error:{code:"PGRST204",message:"Could not find best_before"}}).then(resolve,reject);
+                        }
                         if (op === "insert") {
                             for (const row of Array.isArray(value) ? value : [value]) {
                                 rows.push({id:crypto.randomUUID(),quantity:1,unit:"",checked:false,...row});
@@ -169,9 +172,50 @@ async function run() {
     check(win.rows.pantry_stock[0].appearance.emoji === "🍚","stock appearance persisted");
     let stockCard = get("stockItems").querySelector(".stock-card");
     check(!stockCard.open && stockCard.textContent.includes("1 bag on hand"),"pantry entry starts collapsed with quantity visible");
+    const dateAfter = days => {
+        const date = new win.Date();
+        date.setDate(date.getDate() + days);
+        return [date.getFullYear(),String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-");
+    };
     stockCard.querySelector("summary").click();
     await wait(() => stockCard.open,"expand pantry entry");
     await new Promise(resolve => setTimeout(resolve, 20));
+    let bestBefore = get("stockItems").querySelector('[aria-label="Best-before date for Rice"]');
+    win.failStockExpiry = true;
+    bestBefore.value = dateAfter(3);
+    bestBefore.dispatchEvent(new win.Event("change"));
+    await wait(() => get("stockStatus").textContent.includes("expiry migration"),"missing expiry migration reported");
+    check(bestBefore.value === "" && !win.rows.pantry_stock[0].best_before,"failed date save rolls back the field");
+    win.failStockExpiry = false;
+    bestBefore.value = dateAfter(4);
+    bestBefore.dispatchEvent(new win.Event("change"));
+    await wait(() => win.rows.pantry_stock[0].best_before === dateAfter(4),"future date saved");
+    check(get("stockExpiryCount").textContent === "0" && !!win.rows.pantry_stock[0].expiry_timezone,"future date and time zone saved without warning");
+    bestBefore = get("stockItems").querySelector('.stock-card input[type="date"]');
+    bestBefore.value = dateAfter(3);
+    bestBefore.dispatchEvent(new win.Event("change"));
+    await wait(() => get("stockExpiryCount").textContent === "1","three-day warning shown");
+    check(get("stockItems").textContent.includes("Best before in 3 days"),"three-day threshold displayed");
+    bestBefore = get("stockItems").querySelector('.stock-card input[type="date"]');
+    bestBefore.value = dateAfter(0);
+    bestBefore.dispatchEvent(new win.Event("change"));
+    await wait(() => get("stockItems").textContent.includes("Best before today"),"same-day warning shown");
+    bestBefore = get("stockItems").querySelector('.stock-card input[type="date"]');
+    bestBefore.value = dateAfter(-1);
+    bestBefore.dispatchEvent(new win.Event("change"));
+    await wait(() => get("stockItems").textContent.includes("Past best-before"),"past date warning shown");
+    let expiryQuantity = get("stockItems").querySelector(".stock-quantity-input");
+    expiryQuantity.value = "0";
+    expiryQuantity.dispatchEvent(new win.Event("change"));
+    await wait(() => get("stockExpiryCount").textContent === "0","empty batch suppresses expiry warning");
+    expiryQuantity = get("stockItems").querySelector(".stock-quantity-input");
+    expiryQuantity.value = "1";
+    expiryQuantity.dispatchEvent(new win.Event("change"));
+    await wait(() => get("stockExpiryCount").textContent === "1","restocking restores expiry warning");
+    bestBefore = get("stockItems").querySelector('.stock-card input[type="date"]');
+    bestBefore.value = "";
+    bestBefore.dispatchEvent(new win.Event("change"));
+    await wait(() => win.rows.pantry_stock[0].best_before === null && get("stockExpiryCount").textContent === "0","cleared date removes warning");
     let quantity = get("stockItems").querySelector('[aria-label="Quantity on hand for Rice"]');
     let minimum = get("stockItems").querySelector('[aria-label="Low-stock level for Rice"]');
     minimum.value = "0.5";
@@ -227,6 +271,7 @@ async function run() {
     get("stockQty").value = "0.5";
     get("stockUnit").value = "bags";
     get("stockSize").value = "1 kg";
+    get("stockBestBefore").value = dateAfter(2);
     win.failStockInsert = true;
     get("stockForm").requestSubmit();
     await wait(() => get("stockAddStatus").textContent.includes("Unable to save"),"save error displayed in dialog");
@@ -234,7 +279,7 @@ async function run() {
     win.failStockInsert = false;
     get("stockForm").requestSubmit();
     await wait(() => !get("stockAddDialog").open && get("stockStatus").textContent.includes("Added Oats"),"add pantry item closes dialog");
-    check(win.rows.pantry_stock.length === 2 && win.rows.pantry_stock[1].quantity === 0.5 && win.rows.pantry_stock[1].container_size === "1 kg" && get("stockItems").textContent.includes("1 kg each"),"fractional pantry item and size saved and displayed");
+    check(win.rows.pantry_stock.length === 2 && win.rows.pantry_stock[1].quantity === 0.5 && win.rows.pantry_stock[1].container_size === "1 kg" && win.rows.pantry_stock[1].best_before === dateAfter(2) && get("stockItems").textContent.includes("1 kg each"),"fractional dated batch and size saved and displayed");
     get("backToList").click();
     await wait(() => !get("listView").hidden,"return to shopping list (" + win.location.hash + ")");
     get("regionButton").click();
@@ -384,6 +429,18 @@ async function run() {
     await wait(() => win.rows.pantry_lists.length === 0 && !get("noLists").hidden,"all lists deleted");
     get("stockButton").click();
     await wait(() => !get("stockPage").hidden && !get("addLowItems").hidden,"low stock shown without a list");
+    get("openStockAdd").click();
+    get("stockName").value = "Rice";
+    get("stockQty").value = "0";
+    get("stockBestBefore").value = dateAfter(2);
+    get("stockForm").requestSubmit();
+    await wait(() => !get("stockAddDialog").open && win.rows.pantry_stock.filter(item => item.name === "Rice").length === 2,"separate dated batch added");
+    const newRice = [...get("stockItems").querySelectorAll(".stock-card")].find(card => card.querySelector(".stock-card-name").textContent.startsWith("Rice") && card.textContent.includes("best before " + dateAfter(2)));
+    const newMin = newRice.querySelector(".min-input");
+    newMin.value = "1";
+    newMin.dispatchEvent(new win.Event("change"));
+    await wait(() => win.rows.pantry_stock.find(item => item.name === "Rice" && item.best_before === dateAfter(2)).min_quantity === 1,"second batch low threshold saved");
+    check(get("addLowItems").textContent.includes("Add 1 low item"),"low batches of the same item are restocked once");
     check(!get("addLowItems").disabled,"restock button is usable without a list");
     get("addLowItems").click();
     await wait(() => win.rows.pantry_lists.length === 1 && win.rows.pantry_items.some(item => item.list_id === win.rows.pantry_lists[0].id && item.name === "Rice"),"restock creates a list and adds the item");

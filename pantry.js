@@ -372,8 +372,31 @@
         renderStock();
     }
     const isLow = entry => Number(entry.min_quantity) > 0 && Number(entry.quantity) <= Number(entry.min_quantity);
-    const onList = entry => items.some(item => !item.checked && item.name.trim().toLowerCase() === entry.name.trim().toLowerCase()
-        && (!entry.appearance?.barcode || !item.appearance?.barcode || entry.appearance.barcode === item.appearance.barcode));
+    function expiryStatus(entry, now = new Date()) {
+        if (!entry.best_before || Number(entry.quantity) <= 0) return "";
+        const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+        const remaining = Math.round((Date.parse(entry.best_before + "T00:00:00Z") - today) / 86400000);
+        if (remaining < 0) return "Past best-before";
+        if (remaining === 0) return "Best before today";
+        if (remaining <= 3) return `Best before in ${remaining} day${remaining === 1 ? "" : "s"}`;
+        return "";
+    }
+    function expiryFields(date) {
+        if (!date) return {best_before: null, expiry_timezone: null};
+        const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (!timezone) throw new Error("Your time zone could not be determined. Set a time zone on this device and try again.");
+        return {best_before: date, expiry_timezone: timezone};
+    }
+    const sameStockItem = (entry, item) => item.name.trim().toLowerCase() === entry.name.trim().toLowerCase()
+        && (!entry.appearance?.barcode || !item.appearance?.barcode || entry.appearance.barcode === item.appearance.barcode);
+    const onList = entry => items.some(item => !item.checked && sameStockItem(entry, item));
+    function lowStockToAdd() {
+        const result = [];
+        for (const entry of stock) {
+            if (isLow(entry) && !onList(entry) && !result.some(item => sameStockItem(entry, item))) result.push(entry);
+        }
+        return result;
+    }
     async function ensureActiveList() {
         if (activeId) return;
         assertResult(await sb.from("pantry_lists").insert({user_id: user.id, name: "Shopping list"}));
@@ -387,6 +410,9 @@
         assertResult(await sb.from("pantry_items").insert(values));
     }
     function assertStockResult(result) {
+        if (result.error && ["PGRST204", "42703"].includes(result.error.code) && /best_before|expiry_timezone/i.test(result.error.message || "")) {
+            throw new Error("Best-before dates require the pantry expiry migration in Supabase.");
+        }
         if (result.error && ["PGRST204", "42703"].includes(result.error.code) && /container_size/i.test(result.error.message || "")) {
             throw new Error("Container size requires the pantry database update. Apply the container size migration in Supabase.");
         }
@@ -401,12 +427,14 @@
         const box = get("stockItems");
         box.replaceChildren();
         get("stockCount").textContent = String(stock.length);
-        const low = stock.filter(entry => isLow(entry) && !onList(entry));
+        const low = lowStockToAdd();
         get("stockSummaryCount").textContent = String(stock.length);
         get("stockLowCount").textContent = String(stock.filter(isLow).length);
+        get("stockExpiryCount").textContent = String(stock.filter(entry => expiryStatus(entry)).length);
         get("addLowItems").hidden = !low.length;
         get("addLowItems").textContent = `Add ${low.length} low item${low.length === 1 ? "" : "s"} to list`;
         for (const entry of stock) {
+            const batchName = entry.name + (entry.best_before ? " (best before " + entry.best_before + ")" : "");
             const row = $("details", "stock-card" + (isLow(entry) ? " stock-card-low" : ""));
             row.open = expandedStock.has(entry.id);
             row.addEventListener("toggle", () => {
@@ -416,13 +444,15 @@
             const summary = $("summary", "stock-card-summary");
             const icon = appearanceIcon(entry, "stock-card-icon");
             const name = $("div", "stock-card-name", entry.name);
-            const description = `${entry.quantity}${entry.unit ? " " + entry.unit : ""} on hand${entry.container_size ? " · " + entry.container_size + " each" : ""}`;
+            const description = `${entry.quantity}${entry.unit ? " " + entry.unit : ""} on hand${entry.container_size ? " · " + entry.container_size + " each" : ""}${entry.best_before ? " · best before " + entry.best_before : ""}`;
             name.append($("span", "stock-card-quantity", description));
             if (isLow(entry)) name.append($("span", "low-badge", "Running low"));
+            const expiry = expiryStatus(entry);
+            if (expiry) name.append($("span", "expiry-badge", expiry));
             summary.append(icon, name);
             const quantity = $("input", "stock-quantity-input");
             quantity.type = "number"; quantity.min = "0"; quantity.step = "any"; quantity.required = true; quantity.value = entry.quantity;
-            quantity.setAttribute("aria-label", "Quantity on hand for " + entry.name);
+            quantity.setAttribute("aria-label", "Quantity on hand for " + batchName);
             quantity.addEventListener("change", () => {
                 const value = quantity.valueAsNumber;
                 if (!Number.isFinite(value) || value < 0) {
@@ -436,17 +466,17 @@
             use.type = "button";
             use.classList.add("stock-step");
             use.disabled = Number(entry.quantity) <= 0;
-            use.setAttribute("aria-label", "Use one " + entry.name);
+            use.setAttribute("aria-label", "Use one " + batchName);
             use.addEventListener("click", () => run(() => changeStock(entry, {quantity: Math.max(0, Number(entry.quantity) - 1)}), "stockStatus"));
             const more = $("button", "quiet-button", "+1");
             more.type = "button";
             more.classList.add("stock-step");
-            more.setAttribute("aria-label", "Add one " + entry.name);
+            more.setAttribute("aria-label", "Add one " + batchName);
             more.addEventListener("click", () => run(() => changeStock(entry, {quantity: Number(entry.quantity) + 1}), "stockStatus"));
             const min = $("input", "min-input");
             min.type = "number"; min.min = "0"; min.step = "any"; min.required = true; min.value = entry.min_quantity;
             min.title = "Low-stock level";
-            min.setAttribute("aria-label", "Low-stock level for " + entry.name);
+            min.setAttribute("aria-label", "Low-stock level for " + batchName);
             min.addEventListener("change", () => {
                 const value = min.valueAsNumber;
                 if (!Number.isFinite(value) || value < 0) {
@@ -459,7 +489,7 @@
             const add = $("button", isLow(entry) ? "primary" : "secondary", "Add to list");
             add.type = "button";
             add.classList.add("stock-card-add");
-            add.setAttribute("aria-label", `Add ${entry.name} to ${activeList()?.name || "your shopping list"}`);
+            add.setAttribute("aria-label", `Add ${batchName} to ${activeList()?.name || "your shopping list"}`);
             add.addEventListener("click", () => run(async () => {
                 if (onList(entry)) { showMessage("stockStatus", `${entry.name} is already on your list.`); return; }
                 await ensureActiveList();
@@ -469,9 +499,9 @@
             }, "stockStatus"));
             const remove = $("button", "quiet-button danger", "×");
             remove.type = "button";
-            remove.setAttribute("aria-label", "Remove " + entry.name + " from pantry");
+            remove.setAttribute("aria-label", "Remove " + batchName + " from pantry");
             remove.addEventListener("click", () => {
-                if (!window.confirm(`Remove "${entry.name}" from your pantry?`)) return;
+                if (!window.confirm(`Remove "${batchName}" from your pantry?`)) return;
                 run(async () => {
                     assertResult(await sb.from("pantry_stock").delete().eq("user_id", user.id).eq("id", entry.id));
                     await loadStock();
@@ -492,7 +522,7 @@
             size.maxLength = 80;
             size.placeholder = "e.g. 500 g or 1 L";
             size.value = entry.container_size || "";
-            size.setAttribute("aria-label", "Container size for " + entry.name);
+            size.setAttribute("aria-label", "Container size for " + batchName);
             size.addEventListener("change", () => {
                 const value = size.value.trim();
                 if (value !== (entry.container_size || "")) {
@@ -500,13 +530,27 @@
                 }
             });
             sizeLabel.append(size);
+            const dateLabel = $("label", "stock-level-label stock-size-label", "Best-before date (optional)");
+            const date = $("input");
+            date.type = "date";
+            date.value = entry.best_before || "";
+            date.setAttribute("aria-label", "Best-before date for " + batchName);
+            date.addEventListener("change", () => {
+                if (date.value !== (entry.best_before || "")) {
+                    run(async () => {
+                        try { await changeStock(entry, expiryFields(date.value)); }
+                        catch (error) { date.value = entry.best_before || ""; throw error; }
+                    }, "stockStatus");
+                }
+            });
+            dateLabel.append(date);
             const appearance = $("button", "quiet-button", "Photo / emoji");
             appearance.type = "button";
-            appearance.setAttribute("aria-label", "Change photo or emoji for " + entry.name);
+            appearance.setAttribute("aria-label", "Change photo or emoji for " + batchName);
             appearance.addEventListener("click", () => openAppearance(entry, "pantry_stock"));
             const credit = appearanceCredit(entry);
             controls.append(stepControls, add, remove);
-            row.append(summary, levels, sizeLabel, appearance);
+            row.append(summary, levels, sizeLabel, dateLabel, appearance);
             if (credit) row.append(credit);
             row.append(controls);
             box.append(row);
@@ -518,7 +562,7 @@
         }
     }
     get("addLowItems").addEventListener("click", () => run(async () => {
-        const low = stock.filter(entry => isLow(entry) && !onList(entry));
+        const low = lowStockToAdd();
         await ensureActiveList();
         for (const entry of low) await addStockToList(entry);
         await loadItems();
@@ -544,11 +588,17 @@
                 const size = get("stockSize").value.trim();
                 const values = {user_id: user.id, name, quantity, unit: get("stockUnit").value.trim()};
                 if (size) values.container_size = size;
+                if (get("stockBestBefore").value) Object.assign(values, expiryFields(get("stockBestBefore").value));
                 assertStockResult(await sb.from("pantry_stock").insert(values));
-                get("stockName").value = ""; get("stockQty").value = "1"; get("stockUnit").value = ""; get("stockSize").value = "";
+                get("stockName").value = ""; get("stockQty").value = "1"; get("stockUnit").value = ""; get("stockSize").value = ""; get("stockBestBefore").value = "";
                 get("stockAddDialog").close();
                 try {
                     await loadStock();
+                    let lastStockDate = new Date().toDateString();
+                    setInterval(() => {
+                        const today = new Date().toDateString();
+                        if (today !== lastStockDate) { lastStockDate = today; renderStock(); }
+                    }, 60000);
                     showMessage("stockStatus", `Added ${name} to your pantry.`);
                 } catch (error) {
                     console.error("Pantry:", error);
