@@ -210,6 +210,24 @@ async function run() {
     const syncedOfflineItem = [...doc.querySelectorAll(".item")].find(row => row.querySelector(".item-name").textContent.includes("Offline apples"));
     syncedOfflineItem.querySelector('[aria-label="Remove Offline apples"]').click();
     await wait(() => !win.rows.pantry_items.some(item => item.name === "Offline apples"),"remove offline test item");
+    win.rows.pantry_stock[0].storage_location = "Fridge";
+    get("refreshWorkspace").click();
+    await wait(() => get("stockItems").textContent.includes("Rice"),"load fridge stock for the room illustration");
+    get("stockButton").click();
+    await wait(() => !get("stockPage").hidden,"open kitchen storage view");
+    check(get("storageRooms").querySelectorAll(".storage-room").length === 3,"illustrated pantry, fridge and freezer are shown");
+    [...get("storageRooms").querySelectorAll(".storage-room")].find(button => button.textContent.includes("Fridge")).click();
+    const openFridge = get("storageRooms").querySelector('.storage-room[aria-pressed="true"]');
+    check(openFridge.textContent.includes("Fridge")
+        && openFridge.querySelector('.storage-room-item[title="Rice"]')
+        && get("shelfHeading").textContent === "Inside your fridge","opening the fridge reveals its stock and animates the door");
+    [...get("storageShortcuts").querySelectorAll("button")].find(button => button.textContent.includes("All locations")).click();
+    check(get("storageRooms").querySelector('.storage-room[aria-pressed="true"]') === null,"all-locations view closes storage doors");
+    win.rows.pantry_stock[0].storage_location = "";
+    get("refreshWorkspace").click();
+    await wait(() => get("stockItems").textContent.includes("Rice"),"restore unassigned test stock");
+    get("backToList").click();
+    await wait(() => !get("listView").hidden,"return to list after exploring storage");
     const riceCountBeforeMealPlan = win.rows.pantry_items.filter(item => item.name === "Rice").length;
     const soonDate = new win.Date();
     soonDate.setDate(soonDate.getDate() + 2);

@@ -54,11 +54,11 @@ function createWorker() {
 
 test("service worker caches Pantry assets and serves them when offline", async () => {
     const worker = createWorker();
-    worker.stores.set("seshat-pantry-shell-v4", new Map());
+    worker.stores.set("seshat-pantry-shell-v5", new Map());
     const pending = [];
     worker.listeners.get("install")({waitUntil: promise => pending.push(promise)});
     await Promise.all(pending);
-    const cache = worker.stores.get("seshat-pantry-shell-v4");
+    const cache = worker.stores.get("seshat-pantry-shell-v5");
     for (const asset of ["pantry.html", "pantry.js", "pantry.css", "_offline/supabase-js-v2.js"]) {
         assert.ok(cache.has(new URL(asset, "https://pantry.example/service-worker.js").href), asset);
     }
@@ -77,12 +77,12 @@ test("service worker caches Pantry assets and serves them when offline", async (
 
 test("service worker activation only removes old Pantry shell caches", async () => {
     const worker = createWorker();
-    worker.stores.set("seshat-pantry-shell-v4", new Map());
+    worker.stores.set("seshat-pantry-shell-v5", new Map());
     worker.stores.set("seshat-pantry-shell-old", new Map());
     worker.stores.set("other-app-cache", new Map());
     const pending = [];
     worker.listeners.get("activate")({waitUntil: promise => pending.push(promise)});
     await Promise.all(pending);
-    assert.deepEqual([...worker.stores.keys()].sort(), ["other-app-cache", "seshat-pantry-shell-v4"]);
+    assert.deepEqual([...worker.stores.keys()].sort(), ["other-app-cache", "seshat-pantry-shell-v5"]);
     assert.equal(worker.state().claimed, true);
 });

@@ -709,20 +709,75 @@
     const locationKey = value => String(value || "").trim().toLocaleLowerCase();
     function renderLocations() {
         const locations = new Map(["Pantry", "Fridge", "Freezer"].map(name => [locationKey(name), name]));
+        const customLocations = new Map();
         for (const entry of stock) {
             const name = String(entry.storage_location || "").trim(), key = locationKey(name);
-            if (key && !locations.has(key)) locations.set(key, name);
+            if (key && !locations.has(key) && !customLocations.has(key)) customLocations.set(key, name);
         }
         const options = [["all", "All locations"], ["unassigned", "Not set"],
-            ...[...locations].sort((a, b) => a[1].localeCompare(b[1])).map(([key, name]) => ["place:" + key, name])];
+            ...[...locations, ...[...customLocations].sort((a, b) => a[1].localeCompare(b[1]))].map(([key, name]) => ["place:" + key, name])];
         if (!options.some(([value]) => value === locationFilter)) locationFilter = "all";
         get("stockLocationFilter").replaceChildren(...options.map(([value, name]) => {
             const option = $("option", "", name); option.value = value; return option;
         }));
         get("stockLocationFilter").value = locationFilter;
-        get("stockLocationOptions").replaceChildren(...[...locations.values()].map(name => {
+        get("stockLocationOptions").replaceChildren(...[...locations.values(), ...customLocations.values()].map(name => {
             const option = $("option"); option.value = name; return option;
         }));
+        const rooms = get("storageRooms");
+        rooms.replaceChildren();
+        for (const [key, name] of [...locations, ...[...customLocations].sort((a, b) => a[1].localeCompare(b[1]))]) {
+            const filter = "place:" + key;
+            const entries = stock.filter(entry => locationKey(entry.storage_location) === key);
+            const button = $("button", "storage-room");
+            button.type = "button";
+            button.setAttribute("aria-pressed", String(locationFilter === filter));
+            button.setAttribute("aria-label", `Open ${name}, ${entries.length} item${entries.length === 1 ? "" : "s"}`);
+
+            const kind = key === "fridge" ? "fridge" : key === "freezer" ? "freezer" : "pantry";
+            const art = $("span", `storage-room-art storage-room-${kind}`);
+            art.setAttribute("aria-hidden", "true");
+            const interior = $("span", "storage-room-interior");
+            for (let shelfIndex = 0; shelfIndex < 3; shelfIndex++) {
+                const shelf = $("span", "storage-room-shelf");
+                for (const entry of entries.slice(shelfIndex * 3, shelfIndex * 3 + 3)) {
+                    const icon = appearanceIcon(entry, "storage-room-item");
+                    icon.title = entry.name;
+                    shelf.append(icon);
+                }
+                interior.append(shelf);
+            }
+            const door = $("span", "storage-room-door");
+            door.append($("span", "storage-room-handle"));
+            art.append(interior, door);
+
+            const caption = $("span", "storage-room-caption");
+            caption.append($("strong", "storage-room-name", name));
+            caption.append($("span", "storage-room-count", `${entries.length} item${entries.length === 1 ? "" : "s"}`));
+            button.append(art, caption);
+            button.addEventListener("click", () => {
+                locationFilter = filter;
+                get("stockLocationFilter").value = filter;
+                renderStock();
+            });
+            rooms.append(button);
+        }
+        const shortcuts = get("storageShortcuts");
+        shortcuts.replaceChildren();
+        for (const [filter, label, count] of [
+            ["all", "All locations", stock.length],
+            ["unassigned", "Not set", stock.filter(entry => !locationKey(entry.storage_location)).length]
+        ]) {
+            const button = $("button", "storage-shortcut", `${label} · ${count}`);
+            button.type = "button";
+            button.setAttribute("aria-pressed", String(locationFilter === filter));
+            button.addEventListener("click", () => {
+                locationFilter = filter;
+                get("stockLocationFilter").value = filter;
+                renderStock();
+            });
+            shortcuts.append(button);
+        }
     }
     function visibleStock() {
         if (locationFilter === "all") return stock;
@@ -822,6 +877,10 @@
         box.replaceChildren();
         renderLocations();
         const visible = visibleStock();
+        const selectedLocation = get("stockLocationFilter").selectedOptions[0]?.textContent || "All locations";
+        get("shelfHeading").textContent = locationFilter === "all" ? "Everything at home"
+            : locationFilter === "unassigned" ? "Items without a location"
+                : `Inside your ${selectedLocation.toLocaleLowerCase()}`;
         const groups = restockGroups(), suggestions = restockAvailable ? restockSuggestions() : [];
         get("restockUnavailable").hidden = restockAvailable;
         get("reviewRestock").hidden = !suggestions.length;

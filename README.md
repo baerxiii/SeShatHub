@@ -32,10 +32,13 @@ Supabase SQL Editor after the earlier pantry stock migrations.
 
 For storage locations, apply
 `supabase/migrations/20261206030000_pantry_storage_locations.sql` after the
-household migration. Set a location when adding a pantry batch or expand an
+household migration. Open **House pantry** to see illustrated Pantry, Fridge,
+Freezer, and custom-location doors. Select a door to animate it open and show
+that location's items; use **All locations** or **Not set** for all or
+unassigned inventory. Set a location when adding a pantry batch or expand an
 entry to edit it. Choose Pantry, Fridge, Freezer, or type a custom location;
-leave it blank when unknown. Filter the shelf by location or show all items.
-Summary counts cover all locations; **Add low items** uses the current filter.
+leave it blank when unknown. Summary counts cover all locations; **Add low items**
+uses the open location.
 When adding an item from a location-filtered view, its location is prefilled
 and can be changed or cleared.
 Locations sync with their personal or shared pantry entry. Checkout places

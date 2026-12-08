@@ -10,7 +10,7 @@
     <link rel="icon" href="pantry-icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="pantry-apple-touch-icon.png">
     <title>SeShat Pantry</title>
-    <link rel="stylesheet" href="pantry.css?v=20261206i">
+    <link rel="stylesheet" href="pantry.css?v=20261206j">
 </head>
 <body>
 <header class="topbar">
@@ -83,10 +83,16 @@
                 <p id="stockStatus" role="status" aria-live="polite"></p>
                 <p id="restockUnavailable" class="hint" hidden>Restock targets require the Pantry restock targets migration in Supabase.</p>
                 <p class="hint">Enter a decimal such as 0.5 for a partly used item. Quantities, low-stock levels, targets and best-before dates save when you leave the field. Add separate entries for batches with different dates.</p>
-                <label class="stock-location-filter">Storage location
-                    <select id="stockLocationFilter" aria-label="Filter pantry by storage location"></select>
-                </label>
-                <p class="hint">Summary counts cover all locations; Add low items applies to the selected location.</p>
+                <section class="storage-picker" aria-labelledby="storagePickerHeading">
+                    <div class="storage-picker-heading">
+                        <div><p class="eyebrow">YOUR KITCHEN</p><h2 id="storagePickerHeading">Choose a place to open</h2></div>
+                        <p class="muted">Tap a door to see what’s inside.</p>
+                    </div>
+                    <div id="storageRooms" class="storage-rooms" role="group" aria-label="Kitchen storage locations"></div>
+                    <div id="storageShortcuts" class="storage-shortcuts" role="group" aria-label="Other storage views"></div>
+                    <select id="stockLocationFilter" aria-label="Filter pantry by storage location" hidden></select>
+                </section>
+                <p class="hint">Summary counts cover all locations. Add low items and restock suggestions apply to the open storage location.</p>
                 <div id="stockItems" class="stock-grid"></div>
             </section>
         </div>
@@ -312,6 +318,6 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" onerror="this.onerror=null;this.src='./_offline/supabase-js-v2.js'"></script>
 <script src="seshat-core.js"></script>
 <script src="pantry-pricing.js?v=20261205h"></script>
-<script src="pantry.js?v=20261206i"></script>
+<script src="pantry.js?v=20261206j"></script>
 </body>
 </html>
