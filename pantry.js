@@ -21,6 +21,9 @@
     let user, household = null, householdsReady = false, shared = false, offlineMode = !navigator.onLine, syncInProgress = false;
     let lists = [], items = [], priceMemory = [], frequent = [], stock = [], depositRates = [], region = "", activeId = null, editingId = null, busy = false, depositOverride = false, taxOverride = false;
     let restockTargets = [], restockAvailable = true;
+    let stockAddAppearance = null, itemAddAppearance = null, barcodeProduct = null;
+    let kitchenMeals = {state: "loading", slots: {}, workspace: "", date: ""}, kitchenMealsVersion = 0;
+    let kitchenInventoryError = "";
     let checkoutId = null, checkoutListId = null, checkoutIds = [], uploadedPath = null, pendingSave = null;
     const pendingKey = () => "seshat_pantry_pending_trip_" + user.id;
     const pendingScopeKey = () => "seshat_pantry_pending_scope_" + user.id;
@@ -44,7 +47,8 @@
         get("stockButton").disabled = !connected;
         ["historyButton", "pricesButton", "spendingButton", "regionButton", "householdButton", "mealPlanButton",
             "openItemDetails", "openRecipe", "openHouseholdRecipe", "moveList", "deleteList",
-            "openStockAdd", "addLowItems", "reviewRestock", "openPutAway", "useFirstRecipes", "undoStock"].forEach(id => { get(id).disabled = !connected; });
+            "openStockAdd", "addLowItems", "reviewRestock", "openPutAway", "useFirstRecipes", "undoStock",
+            "stockBarcodeAdd", "listBarcodeAdd", "refreshKitchen", "kitchenMealPlan"].forEach(id => { get(id).disabled = !connected; });
         get("newListForm").querySelectorAll("input,button").forEach(control => { control.disabled = !connected; });
         get("postalForm").querySelectorAll("input,button").forEach(control => { control.disabled = !connected; });
         get("saveTrip").disabled = !connected;
@@ -64,6 +68,7 @@
         updateMealPlanActions();
         if (user) renderItems();
         if (location.hash === "#stock") renderStock();
+        renderKitchenMeals();
     }
     function cacheLists(value = lists) {
         writeOffline(offlineKey("lists"), value);
@@ -214,6 +219,9 @@
         activeId = null;
         locationFilter = "all";
         lists = []; items = []; stock = []; restockTargets = [];
+        kitchenMealsVersion++;
+        kitchenMeals = {state: "loading", slots: {}, workspace: workspaceKey(), date: dateKey(new Date())};
+        kitchenInventoryError = "";
         renderLists();
         renderItems();
         await refreshWorkspace();
@@ -418,6 +426,12 @@
     }
     function openAppearance(entry, table) {
         appearanceTarget = {id: entry.id, table};
+        const adding = table === "new_stock" || table === "new_item";
+        barcodeProduct = null;
+        get("appearanceHeading").textContent = adding ? "Add by barcode" : "Item photo or emoji";
+        get("saveAppearance").textContent = adding ? "Continue to item details" : "Save appearance";
+        get("barcodeAddHelp").hidden = !adding;
+        for (const id of ["appearanceUploadLabel", "appearanceUploadHelp", "removeAppearancePhoto"]) get(id).hidden = adding;
         appearanceDraft = {...(entry.appearance || {})};
         get("appearanceItemName").textContent = entry.name;
         get("appearanceEmoji").value = appearanceDraft.emoji || "";
@@ -427,7 +441,17 @@
         get("productResult").hidden = true;
         showMessage("appearanceStatus", "");
         get("appearanceDialog").showModal();
+        if (adding) get("appearanceBarcode").focus();
     }
+    function openBarcodeAdd(table) {
+        if (!navigator.onLine || offlineMode) {
+            showMessage(table === "new_stock" ? "stockStatus" : "status", "Adding by barcode needs an internet connection.", true);
+            return;
+        }
+        openAppearance({name: table === "new_stock" ? "Add to your pantry" : "Add to your shopping list"}, table);
+    }
+    get("stockBarcodeAdd").addEventListener("click", () => openBarcodeAdd("new_stock"));
+    get("listBarcodeAdd").addEventListener("click", () => openBarcodeAdd("new_item"));
     get("closeAppearance").addEventListener("click", () => get("appearanceDialog").close());
     get("appearanceDialog").addEventListener("cancel", event => { if (savingAppearance) event.preventDefault(); });
     get("appearanceDialog").addEventListener("close", () => {
@@ -437,6 +461,7 @@
     });
     get("appearanceBarcode").addEventListener("input", () => {
         lookupVersion++;
+        barcodeProduct = null;
         get("productResult").replaceChildren();
         get("productResult").hidden = true;
     });
@@ -463,7 +488,7 @@
                 try {
                     const codes = await detector.detect(video);
                     if (version !== cameraVersion || !cameraStream) return;
-                    const code = codes.find(item => /^\d{8,14}$/.test(item.rawValue));
+                    const code = codes.find(item => /^(?:\d{8}|\d{12,14})$/.test(item.rawValue));
                     if (code) {
                         get("appearanceBarcode").value = code.rawValue;
                         get("appearanceBarcode").dispatchEvent(new Event("input"));
@@ -506,7 +531,9 @@
             const data = await response.json();
             if (version !== lookupVersion || !get("appearanceDialog").open) return;
             if (data.status !== 1 || !data.product) {
-                showMessage("appearanceStatus", "No product found. Try another barcode or upload a photo.", true);
+                showMessage("appearanceStatus", appearanceTarget?.table.startsWith("new_")
+                    ? "No product found. Continue to item details to enter it manually, or try another barcode."
+                    : "No product found. Try another barcode or upload a photo.", true);
                 return;
             }
             const product = data.product;
@@ -525,12 +552,16 @@
             const confirm = $("button", "secondary", "Use this product");
             confirm.type = "button";
             confirm.addEventListener("click", () => {
+                if (version !== lookupVersion) return;
+                barcodeProduct = {name: [product.brands, product.product_name].filter(Boolean).join(" ").slice(0, 200), size: String(product.quantity || "").slice(0, 80)};
                 appearanceDraft.barcode = barcode;
                 delete appearanceDraft.photo_path;
                 if (imageUrl) appearanceDraft.image_url = imageUrl;
                 else delete appearanceDraft.image_url;
                 get("appearanceFile").value = "";
-                showMessage("appearanceStatus", imageUrl ? "Product selected. Save to apply it." : "Product selected; no photo is available. The emoji will be used.");
+                showMessage("appearanceStatus", appearanceTarget?.table.startsWith("new_")
+                    ? "Product selected. Continue to review the name, quantity, and destination before adding."
+                    : imageUrl ? "Product selected. Save to apply it." : "Product selected; no photo is available. The emoji will be used.");
             });
             result.append(confirm); result.hidden = false;
             showMessage("appearanceStatus", "Confirm this is the right product.");
@@ -559,6 +590,32 @@
             try {
                 const target = appearanceTarget;
                 if (!target) throw new Error("Open an item before saving its appearance.");
+                if (!navigator.onLine || offlineMode) throw new Error("This change needs an internet connection.");
+                if (target.table === "new_stock" || target.table === "new_item") {
+                    const barcode = get("appearanceBarcode").value.trim();
+                    if (barcode && !/^(?:\d{8}|\d{12,14})$/.test(barcode)) throw new Error("Enter an 8, 12, 13 or 14 digit UPC/EAN barcode, or clear it for manual entry.");
+                    if (barcode && get("productResult").querySelector("button") && (!barcodeProduct || appearanceDraft.barcode !== barcode)) {
+                        throw new Error("Confirm the product with Use this product, or clear the barcode to enter an item manually.");
+                    }
+                    const appearance = appearanceDraft.barcode === barcode ? {...appearanceDraft} : {};
+                    if (barcode) appearance.barcode = barcode;
+                    if (get("appearanceEmoji").value) appearance.emoji = get("appearanceEmoji").value;
+                    const product = barcodeProduct;
+                    if (target.table === "new_stock") {
+                        if (get("stockName").value && !window.confirm("Replace your unsaved pantry item details with this item?")) return;
+                        get("stockForm").reset();
+                        stockAddAppearance = appearance;
+                        get("stockName").value = product?.name || "";
+                        get("stockSize").value = product?.size || "";
+                        updateStockBarcodeInfo();
+                        get("appearanceDialog").close();
+                        openStockAdd();
+                    } else {
+                        get("appearanceDialog").close();
+                        openItemDialog({name: product?.name || "", ...itemDefaults(product?.name || ""), appearance});
+                    }
+                    return;
+                }
                 if (get("appearanceBarcode").value.trim() !== (appearanceDraft.barcode || "")) {
                     throw new Error("Look up and confirm the barcode, or use Remove current photo to clear it.");
                 }
@@ -703,6 +760,8 @@
             restockTargets = assertResult(result) || [];
             restockAvailable = true;
         }
+        await loadKitchenMeals();
+        kitchenInventoryError = "";
         renderStock();
     }
     let locationFilter = "all";
@@ -811,6 +870,84 @@
         if (!timezone) throw new Error("Your time zone could not be determined. Set a time zone on this device and try again.");
         return {best_before: date, expiry_timezone: timezone};
     }
+    function revealStock(entry) {
+        get("stockSearch").value = entry.name;
+        expandedStock.add(entry.id);
+        renderStock();
+        const card = [...get("stockItems").children].find(row => row.dataset.stockId === entry.id);
+        card?.querySelector("summary")?.focus();
+        card?.scrollIntoView({block: "nearest"});
+    }
+    function renderKitchenOverview() {
+        showMessage("kitchenStatus", kitchenInventoryError || (offlineMode || !navigator.onLine
+            ? "Offline: inventory may be out of date. Reconnect and refresh the overview before making changes." : ""), Boolean(kitchenInventoryError));
+        const box = get("kitchenLowItems");
+        box.replaceChildren();
+        for (const entry of stock.filter(isLow)) {
+            const button = $("button", "kitchen-stock-link");
+            button.type = "button";
+            button.append($("strong", "", entry.name), $("span", "", `${entry.quantity} ${entry.unit || ""} left · ${entry.storage_location || "Not set"}`));
+            button.addEventListener("click", () => revealStock(entry));
+            box.append(button);
+        }
+        if (!box.childElementCount) box.append($("p", "muted", "Nothing is running low at your configured levels."));
+        renderKitchenMeals();
+    }
+    function renderKitchenMeals() {
+        const today = new Date();
+        get("kitchenMealsDate").textContent = today.toLocaleDateString(undefined, {weekday: "long", month: "short", day: "numeric"});
+        const box = get("kitchenMeals");
+        box.replaceChildren();
+        if (offlineMode || !navigator.onLine) {
+            showMessage("kitchenMealsStatus", "Reconnect to load today's saved meals.");
+            return;
+        }
+        if (kitchenMeals.workspace !== workspaceKey() || kitchenMeals.date !== dateKey(today) || kitchenMeals.state === "loading") {
+            showMessage("kitchenMealsStatus", "Refresh the overview to load today's saved meals.");
+            return;
+        }
+        if (kitchenMeals.state === "error") {
+            showMessage("kitchenMealsStatus", "Could not load today's meals. Refresh the overview to retry. " + kitchenMeals.error, true);
+            return;
+        }
+        const day = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][today.getDay()];
+        for (const [key, name] of mealTypes) {
+            const slot = kitchenMeals.slots[`${day}_${key}`];
+            const meal = $("div", "kitchen-meal");
+            meal.append($("strong", "", name), $("span", "", slot?.title || "Not planned"));
+            if (slot?.servings) meal.append($("small", "", `${slot.servings} servings`));
+            box.append(meal);
+        }
+        showMessage("kitchenMealsStatus", "");
+    }
+    async function loadKitchenMeals() {
+        const version = ++kitchenMealsVersion, workspace = workspaceKey(), today = new Date();
+        kitchenMeals = {state: "loading", slots: {}, workspace, date: dateKey(today)};
+        renderKitchenMeals();
+        if (offlineMode || !navigator.onLine) return;
+        try {
+            const rows = assertResult(await scopeQuery(sb.from("pantry_meal_plans").select("slots")
+                .eq("user_id", dataOwner()).eq("week_start", mondayOf(today)))) || [];
+            if (version !== kitchenMealsVersion || workspace !== workspaceKey()) return;
+            kitchenMeals = {...kitchenMeals, state: "ready", slots: rows[0]?.slots || {}};
+        } catch (error) {
+            if (version !== kitchenMealsVersion || workspace !== workspaceKey()) return;
+            console.error("Kitchen overview:", error);
+            kitchenMeals = {...kitchenMeals, state: "error", error: error.message};
+        }
+        renderKitchenMeals();
+    }
+    get("refreshKitchen").addEventListener("click", () => run(async () => {
+        try {
+            await loadStock();
+            if (kitchenMeals.state !== "error") showMessage("kitchenStatus", "Overview refreshed.");
+        }
+        catch (error) {
+            kitchenInventoryError = "Inventory could not be refreshed and may be out of date. " + error.message;
+            throw new Error(kitchenInventoryError);
+        }
+    }, "kitchenStatus"));
+    get("kitchenMealPlan").addEventListener("click", () => run(openMealPlan, "kitchenStatus"));
     const sameStockItem = (entry, item) => item.name.trim().toLowerCase() === entry.name.trim().toLowerCase()
         && (!entry.appearance?.barcode || !item.appearance?.barcode || entry.appearance.barcode === item.appearance.barcode);
     const onList = entry => items.some(item => !item.checked && sameStockItem(entry, item));
@@ -926,12 +1063,7 @@
             button.type = "button";
             button.append($("strong", "", entry.name), $("span", "", `${entry.quantity} ${entry.unit || ""} · ${entry.storage_location || "Not set"}`),
                 $("small", "", `${expiryStatus(entry)} · ${entry.best_before}`));
-            button.addEventListener("click", () => {
-                get("stockSearch").value = entry.name;
-                expandedStock.add(entry.id);
-                renderStock();
-                get("stockItems").scrollIntoView({block: "start"});
-            });
+            button.addEventListener("click", () => revealStock(entry));
             box.append(button);
         }
         if (!entries.length) box.append($("p", "muted", "Nothing needs using soon."));
@@ -1006,12 +1138,59 @@
         showMessage("useFirstStatus", box.childElementCount ? (activeId ? "" : "Select a shopping list to add ingredients.") : "No saved food recipes match use-first items.");
         get("useFirstDialog").showModal();
     }, "stockStatus"));
+    let transferTarget = null;
+    function openTransfer(entry) {
+        transferTarget = {id: entry.id, location: entry.storage_location || "", workspace: workspaceKey()};
+        get("transferDescription").textContent = `${entry.name} · ${entry.quantity} ${entry.unit || ""} · currently ${entry.storage_location || "Not set"}`;
+        const locations = new Map(["Pantry", "Fridge", "Freezer"].map(name => [locationKey(name), name]));
+        for (const row of stock) if (row.storage_location) locations.set(locationKey(row.storage_location), row.storage_location);
+        const options = [["", "Not set"], ...[...locations.values()].map(name => [name, name])]
+            .filter(([value]) => locationKey(value) !== locationKey(entry.storage_location));
+        get("transferLocation").replaceChildren(...options.map(([value, name]) => {
+            const option = $("option", "", name); option.value = value; return option;
+        }));
+        const preferred = options.find(([value]) => value !== "");
+        if (preferred) get("transferLocation").value = preferred[0];
+        showMessage("transferStatus", "");
+        get("transferDialog").showModal();
+        get("transferLocation").focus();
+    }
+    get("closeTransfer").addEventListener("click", () => get("transferDialog").close());
+    get("transferDialog").addEventListener("cancel", event => { if (get("saveTransfer").disabled) event.preventDefault(); });
+    get("transferForm").addEventListener("submit", event => {
+        event.preventDefault();
+        run(async () => {
+            if (!navigator.onLine || offlineMode) throw new Error("Moving a batch needs an internet connection.");
+            const target = transferTarget, location = get("transferLocation").value;
+            if (!target || target.workspace !== workspaceKey()) throw new Error("The workspace changed. Close and reopen this transfer.");
+            get("saveTransfer").disabled = true;
+            get("closeTransfer").disabled = true;
+            try {
+                const rows = assertStockResult(await scopeQuery(sb.from("pantry_stock").update({storage_location: location})
+                    .eq("user_id", dataOwner()).eq("id", target.id).eq("storage_location", target.location)).select("id"));
+                if (rows?.length !== 1) throw new Error("This batch moved or is no longer accessible. Refresh the overview and reopen the transfer.");
+                get("transferDialog").close();
+                try {
+                    await loadStock();
+                    showMessage("stockStatus", `Moved batch to ${location || "Not set"}. Dates and labels were kept unchanged.`);
+                    get("stockSearch").focus();
+                } catch (error) {
+                    console.error("Pantry transfer refresh:", error);
+                    showMessage("stockStatus", "Batch moved, but inventory could not be refreshed. Refresh before making another change.", true);
+                }
+            } finally {
+                get("saveTransfer").disabled = false;
+                get("closeTransfer").disabled = false;
+            }
+        }, "transferStatus");
+    });
     const expandedStock = new Set();
     function renderStock() {
         const box = get("stockItems");
         const canEdit = navigator.onLine && !offlineMode;
         renderStockUndo();
         renderUseFirst();
+        renderKitchenOverview();
         box.replaceChildren();
         renderLocations();
         const visible = visibleStock();
@@ -1033,6 +1212,7 @@
         for (const entry of visible) {
             const batchName = entry.name + (entry.best_before ? " (best before " + entry.best_before + ")" : "") + (entry.storage_location ? " (in " + entry.storage_location + ")" : "");
             const row = $("details", "stock-card" + (isLow(entry) ? " stock-card-low" : ""));
+            row.dataset.stockId = entry.id;
             row.open = expandedStock.has(entry.id);
             row.addEventListener("toggle", () => {
                 if (row.open) expandedStock.add(entry.id);
@@ -1046,7 +1226,16 @@
             if (isLow(entry)) name.append($("span", "low-badge", "Running low"));
             const expiry = expiryStatus(entry);
             if (expiry) name.append($("span", "expiry-badge", expiry));
-            summary.append(icon, name);
+            const transfer = $("button", "quiet-button stock-transfer", "Move");
+            transfer.type = "button";
+            transfer.disabled = !canEdit;
+            transfer.setAttribute("aria-label", "Move " + batchName + " to another location");
+            transfer.addEventListener("click", event => {
+                event.preventDefault();
+                event.stopPropagation();
+                openTransfer(entry);
+            });
+            summary.append(icon, name, transfer);
             const quantity = $("input", "stock-quantity-input");
             quantity.type = "number"; quantity.min = "0"; quantity.step = "any"; quantity.required = true; quantity.value = entry.quantity;
             quantity.disabled = !canEdit;
@@ -1309,14 +1498,27 @@
             }
         }, "restockStatus");
     });
-    get("openStockAdd").addEventListener("click", () => {
+    function updateStockBarcodeInfo() {
+        const hasAppearance = Boolean(stockAddAppearance && Object.keys(stockAddAppearance).length);
+        get("stockBarcodeInfo").hidden = !hasAppearance;
+        get("stockBarcodeInfo").textContent = stockAddAppearance?.barcode
+            ? `Barcode ${stockAddAppearance.barcode}. ${stockAddAppearance.image_url ? "Confirmed product photo included." : "Automatic emoji or selected fallback; no product photo."}`
+            : hasAppearance ? "Manual item with your selected fallback emoji." : "";
+        get("clearStockBarcode").hidden = !hasAppearance;
+    }
+    get("clearStockBarcode").addEventListener("click", () => {
+        stockAddAppearance = null;
+        updateStockBarcodeInfo();
+    });
+    function openStockAdd() {
         showMessage("stockAddStatus", "");
         if (!get("stockName").value && !get("stockLocation").value && locationFilter.startsWith("place:")) {
             get("stockLocation").value = get("stockLocationFilter").selectedOptions[0].textContent;
         }
         get("stockAddDialog").showModal();
         get("stockName").focus();
-    });
+    }
+    get("openStockAdd").addEventListener("click", openStockAdd);
     get("closeStockAdd").addEventListener("click", () => get("stockAddDialog").close());
     get("stockAddDialog").addEventListener("cancel", event => {
         if (get("saveStock").disabled) event.preventDefault();
@@ -1331,6 +1533,7 @@
                 if (!name || !Number.isFinite(quantity) || quantity < 0) throw new Error("Enter an item name and a valid quantity.");
                 const size = get("stockSize").value.trim();
                 const values = {...scopeFields(), name, quantity, unit: get("stockUnit").value.trim()};
+                if (stockAddAppearance && Object.keys(stockAddAppearance).length) values.appearance = stockAddAppearance;
                 if (size) values.container_size = size;
                 if (get("stockBestBefore").value) Object.assign(values, expiryFields(get("stockBestBefore").value));
                 const location = get("stockLocation").value.trim();
@@ -1338,6 +1541,8 @@
                 if (get("stockFrozenOn").value) values.frozen_on = get("stockFrozenOn").value;
                 if (get("stockPortionLabel").value.trim()) values.portion_label = get("stockPortionLabel").value.trim();
                 assertStockResult(await sb.from("pantry_stock").insert(values));
+                stockAddAppearance = null;
+                updateStockBarcodeInfo();
                 get("stockFrozenOn").value = ""; get("stockPortionLabel").value = "";
                 get("stockName").value = ""; get("stockQty").value = "1"; get("stockUnit").value = ""; get("stockSize").value = ""; get("stockBestBefore").value = ""; get("stockLocation").value = "";
                 get("stockAddDialog").close();
@@ -1451,6 +1656,9 @@
         get("estimateWarning").textContent = notes.join(" · ") + ".";
     }
     function openItemDialog(item) {
+        itemAddAppearance = !item.id ? item.appearance || null : null;
+        get("itemBarcodeInfo").hidden = !itemAddAppearance?.barcode;
+        get("itemBarcodeInfo").textContent = itemAddAppearance?.barcode ? `Barcode ${itemAddAppearance.barcode}. Review the product name and quantity before adding.` : "";
         editingId = item.id || null;
         get("editHeading").textContent = editingId ? "Edit item" : "Add item";
         get("saveItemDetails").textContent = editingId ? "Save changes" : "Add item";
@@ -1660,7 +1868,8 @@
                 if (editingId) {
                     assertResult(await sb.from("pantry_items").update(values).eq("user_id", dataOwner()).eq("id", editingId));
                 } else {
-                    assertResult(await sb.from("pantry_items").insert({...values, user_id:dataOwner(), list_id:activeId}));
+                    if (!activeId) throw new Error("Select a shopping list before adding items.");
+                    assertResult(await sb.from("pantry_items").insert({...values, ...(itemAddAppearance ? {appearance: itemAddAppearance} : {}), user_id:dataOwner(), list_id:activeId}));
                     get("itemName").value = "";
                 }
             } catch (error) {
@@ -2151,6 +2360,7 @@
         }
         mealPlanDirty = false;
         renderMealPlan();
+        await loadKitchenMeals();
         showMessage("mealPlanStatus", "Meal plan saved.");
     }
     function ingredientLines(text) {
@@ -2425,6 +2635,7 @@
                 && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) {
                 lastStockDate = today;
                 renderStock();
+                run(loadKitchenMeals, "kitchenStatus");
             }
         }, 60000);
         get("regionButton").textContent = region ? "📍 " + window.pantryPricing.regions[region].name : "📍 Set region";

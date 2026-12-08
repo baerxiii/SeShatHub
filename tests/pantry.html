@@ -87,6 +87,12 @@ async function run() {
                         if (table === "pantry_stock" && op === "insert" && window.failStockInsert) {
                             return Promise.resolve({data:null,error:{message:"Unable to save pantry item"}}).then(resolve,reject);
                         }
+                        if (table === "pantry_meal_plans" && op === "select" && window.failKitchenMeals) {
+                            return Promise.resolve({data:null,error:{message:"Meal service unavailable"}}).then(resolve,reject);
+                        }
+                        if (table === "pantry_stock" && op === "select" && window.failKitchenStock) {
+                            return Promise.resolve({data:null,error:{message:"Inventory service unavailable"}}).then(resolve,reject);
+                        }
                         if (table === "pantry_stock" && op === "update" && window.failStockSize && "container_size" in value) {
                             return Promise.resolve({data:null,error:{code:"PGRST204",message:"Could not find container_size"}}).then(resolve,reject);
                         }
@@ -830,6 +836,135 @@ async function run() {
     get("saveMealPlan").click();
     await wait(() => get("mealPlanStatus").textContent === "Meal plan saved.","scaled meal plan saved");
     check(win.rows.pantry_meal_plans.some(plan => plan.slots.mon_breakfast?.servings === 4 && plan.slots.mon_breakfast.ingredients.includes("4 cans Test beans")),"meal plan retains servings and scaled ingredient snapshot");
+    get("closeMealPlan").click();
+    const currentDay = ["sun","mon","tue","wed","thu","fri","sat"][new win.Date().getDay()];
+    const sharedPlan = win.rows.pantry_meal_plans.find(plan => plan.household_id === "home-1");
+    sharedPlan.slots[currentDay + "_dinner"] = {recipe_id:"scaled-test",title:"Tonight's shared dinner",ingredients:"Beans",servings:3};
+    win.rows.pantry_meal_plans.push({user_id:"user",household_id:null,week_start:sharedPlan.week_start,slots:{[currentDay + "_dinner"]:{title:"Personal secret meal",ingredients:"Private"}}});
+    win.rows.pantry_stock.push({id:"transfer-test",user_id:"user",household_id:"home-1",name:"Transfer test soup",quantity:2,unit:"tubs",min_quantity:3,storage_location:"Pantry",best_before:dateAfter(1),frozen_on:dateAfter(-1),portion_label:"Two servings",appearance:{emoji:"🥫"}},
+        {id:"transfer-existing",user_id:"user",household_id:"home-1",name:"Transfer test soup",quantity:5,unit:"tubs",storage_location:"Freezer"});
+    get("stockSearch").value = "";
+    get("stockSearch").dispatchEvent(new win.Event("input"));
+    get("refreshKitchen").click();
+    await wait(() => get("kitchenMeals").textContent.includes("Tonight's shared dinner") && get("stockItems").querySelector('[data-stock-id="transfer-test"]'),"overview refreshes stock and today's shared meals");
+    check(!get("kitchenMeals").textContent.includes("Personal secret meal") && get("kitchenMeals").textContent.includes("3 servings"),"overview respects workspace and chosen meal servings");
+    check(get("kitchenLowItems").textContent.includes("Transfer test soup") && get("useFirstItems").textContent.includes("Transfer test soup"),"overview includes low and use-first stock across locations");
+    win.failKitchenMeals = true;
+    get("refreshKitchen").click();
+    await wait(() => get("kitchenMealsStatus").textContent.includes("Meal service unavailable"),"meal overview failure is visible");
+    check(!get("kitchenMeals").textContent.includes("Tonight's shared dinner"),"failed meal fetch does not show stale meals as current");
+    win.failKitchenMeals = false;
+    get("refreshKitchen").click();
+    await wait(() => get("kitchenMeals").textContent.includes("Tonight's shared dinner"),"meal overview can retry");
+    win.failKitchenStock = true;
+    get("refreshKitchen").click();
+    await wait(() => get("kitchenStatus").textContent.includes("may be out of date"),"failed inventory refresh warns about stale stock");
+    get("stockSearch").dispatchEvent(new win.Event("input"));
+    check(get("kitchenStatus").textContent.includes("Inventory service unavailable"),"filtering does not clear an unresolved inventory error");
+    win.failKitchenStock = false;
+    get("refreshKitchen").click();
+    await wait(() => get("kitchenStatus").textContent === "Overview refreshed.","successful overview refresh clears inventory error");
+    let transferCard = get("stockItems").querySelector('[data-stock-id="transfer-test"]');
+    check(!transferCard.open,"quick transfer is available on collapsed card");
+    transferCard.querySelector(".stock-transfer").click();
+    check(get("transferDialog").open && !transferCard.open,"quick transfer does not expand stock controls");
+    get("transferLocation").value = "Freezer";
+    win.failStockLocation = true;
+    get("transferForm").requestSubmit();
+    await wait(() => get("transferStatus").textContent.includes("migration"),"transfer failure stays visible in review");
+    check(get("transferDialog").open && get("transferLocation").value === "Freezer" && win.rows.pantry_stock.find(row => row.id === "transfer-test").storage_location === "Pantry","failed transfer preserves draft and stock");
+    win.failStockLocation = false;
+    get("transferForm").requestSubmit();
+    await wait(() => !get("transferDialog").open && get("stockStatus").textContent.includes("Moved batch"),"batch transfers without expanding");
+    const moved = win.rows.pantry_stock.find(row => row.id === "transfer-test");
+    check(moved.storage_location === "Freezer" && moved.quantity === 2 && moved.portion_label === "Two servings" && moved.frozen_on === dateAfter(-1) && moved.best_before === dateAfter(1) && moved.appearance.emoji === "🥫","transfer preserves batch metadata");
+    check(win.rows.pantry_stock.find(row => row.id === "transfer-existing").quantity === 5,"transfer never merges into existing stock");
+    get("stockItems").querySelector('[data-stock-id="transfer-test"] .stock-transfer').click();
+    moved.storage_location = "Fridge";
+    get("transferLocation").value = "Pantry";
+    get("transferForm").requestSubmit();
+    await wait(() => get("transferStatus").textContent.includes("batch moved"),"concurrent transfer is rejected");
+    check(moved.storage_location === "Fridge","stale transfer does not overwrite new location");
+    get("closeTransfer").click();
+    get("refreshKitchen").click();
+    await wait(() => get("stockItems").querySelector('[data-stock-id="transfer-test"]').textContent.includes("Fridge"),"refresh reconciles moved stock");
+    get("stockBarcodeAdd").click();
+    check(get("appearanceDialog").open && get("appearanceHeading").textContent === "Add by barcode","stock has a direct barcode entry");
+    check(win.getComputedStyle(get("appearanceUploadLabel")).display === "none","barcode entry hides the existing-item photo uploader");
+    get("appearanceBarcode").value = "123456789012";
+    get("appearanceBarcode").dispatchEvent(new win.Event("input"));
+    get("lookupBarcode").click();
+    await wait(() => !get("productResult").hidden,"barcode add shows product for confirmation");
+    const stockBeforeBarcode = win.rows.pantry_stock.length;
+    get("appearanceForm").requestSubmit();
+    await wait(() => get("appearanceStatus").textContent.includes("Confirm the product"),"barcode add requires confirmation of found product");
+    check(win.rows.pantry_stock.length === stockBeforeBarcode,"lookup cannot silently create stock");
+    get("productResult").querySelector("button").click();
+    get("appearanceForm").requestSubmit();
+    await wait(() => get("stockAddDialog").open,"confirmed barcode opens stock details");
+    check(get("stockName").value === "Example Milk" && get("stockSize").value === "1 L" && get("stockBarcodeInfo").textContent.includes("123456789012"),"barcode prefills only reviewed product details");
+    get("stockLocation").value = "Fridge";
+    win.failStockInsert = true;
+    get("stockForm").requestSubmit();
+    await wait(() => get("stockAddStatus").textContent.includes("Unable to save"),"barcode stock save failure is reported");
+    check(get("stockAddDialog").open && get("stockBarcodeInfo").textContent.includes("123456789012"),"barcode draft survives failure");
+    win.failStockInsert = false;
+    get("stockForm").requestSubmit();
+    await wait(() => !get("stockAddDialog").open && get("stockStatus").textContent.includes("Added Example Milk"),"reviewed branded stock saved");
+    const branded = win.rows.pantry_stock.find(row => row.name === "Example Milk");
+    check(branded.appearance.barcode === "123456789012" && branded.appearance.image_url.includes("openfoodfacts.org") && branded.storage_location === "Fridge","barcode and confirmed photo follow new stock");
+    check(!branded.frozen_on && !branded.portion_label,"new branded item does not inherit old batch metadata");
+    get("listBarcodeAdd").click();
+    get("appearanceBarcode").value = "00000000";
+    get("appearanceBarcode").dispatchEvent(new win.Event("input"));
+    get("lookupBarcode").click();
+    await wait(() => get("appearanceStatus").textContent.includes("enter it manually"),"unknown product offers manual entry");
+    get("appearanceForm").requestSubmit();
+    await wait(() => get("editDialog").open,"unknown barcode opens manual list item details");
+    check(get("editName").value === "" && get("itemBarcodeInfo").textContent.includes("00000000"),"unknown barcode retains code without guessing name or photo");
+    get("editName").value = "Manual generic beans";
+    get("editForm").requestSubmit();
+    await wait(() => !get("editDialog").open && get("neededItems").textContent.includes("Manual generic beans"),"unknown product can be added manually");
+    const manual = win.rows.pantry_items.find(row => row.name === "Manual generic beans");
+    check(manual.appearance.barcode === "00000000" && !manual.appearance.image_url,"manual fallback never reuses a previous product image");
+    get("stockBarcodeAdd").click();
+    const media = get("barcodeVideo");
+    Object.defineProperty(media,"srcObject",{configurable:true,writable:true,value:null});
+    media.play = async () => {};
+    let stopped = 0, cameraRequests = 0;
+    const cameraStream = {getTracks:() => [{stop:() => stopped++}]};
+    Object.defineProperty(win.navigator,"mediaDevices",{configurable:true,value:{getUserMedia:async () => { cameraRequests++; return cameraStream; }}});
+    win.BarcodeDetector = class { async detect(){ return [{rawValue:"123456789012"}]; } };
+    check(cameraRequests === 0,"opening barcode entry does not request camera access");
+    get("scanBarcode").click();
+    await wait(() => get("appearanceBarcode").value === "123456789012" && stopped === 1,"camera scan detects code and releases camera");
+    check(!get("productResult").children.length,"scanning alone does not confirm or fetch a product");
+    get("closeAppearance").click();
+    await wait(() => !get("appearanceDialog").open,"scanner dialog closes");
+    await new Promise(resolve => setTimeout(resolve,0));
+    get("stockBarcodeAdd").click();
+    let releaseCamera;
+    win.navigator.mediaDevices.getUserMedia = () => new Promise(resolve => { releaseCamera = resolve; });
+    get("scanBarcode").click();
+    get("closeAppearance").click();
+    await new Promise(resolve => setTimeout(resolve,0));
+    releaseCamera(cameraStream);
+    await wait(() => stopped === 2,"late camera permission releases stream after dialog closes");
+    get("stockBarcodeAdd").click();
+    delete win.BarcodeDetector;
+    get("scanBarcode").click();
+    check(get("appearanceStatus").textContent.includes("Enter the barcode instead"),"unsupported camera scanner offers manual fallback");
+    get("closeAppearance").click();
+    Object.defineProperty(win.navigator,"onLine",{configurable:true,value:false});
+    win.dispatchEvent(new win.Event("offline"));
+    check(get("stockBarcodeAdd").disabled && get("listBarcodeAdd").disabled && get("kitchenMealPlan").disabled,"new online-only actions are disabled offline");
+    check([...get("stockItems").querySelectorAll(".stock-transfer")].every(button => button.disabled),"quick transfers are disabled offline");
+    check(get("kitchenMealsStatus").textContent.includes("Reconnect"),"offline overview does not present saved meals as current");
+    for (const width of [320,768,1200]) {
+        frame.style.width = width + "px";
+        check(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth,`kitchen overview fits at ${width}px`);
+        check(get("stockItems").querySelector('[data-stock-id="transfer-test"] summary').scrollWidth <= get("stockItems").querySelector('[data-stock-id="transfer-test"] summary').clientWidth,`collapsed transfer controls fit at ${width}px`);
+    }
     document.getElementById("result").textContent = "Pantry tests passed.";
 }
 run().catch(error => { console.error(error); document.getElementById("result").textContent = "Pantry tests failed: " + error.message; });

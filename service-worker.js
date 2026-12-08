@@ -1,4 +1,4 @@
-const PANTRY_CACHE = 'seshat-pantry-shell-v6';
+const PANTRY_CACHE = 'seshat-pantry-shell-v7';
 const PANTRY_ASSETS = [
     './pantry.html', './pantry.css', './pantry.js', './pantry-pricing.js', './recipe-quantities.js',
     './seshat-core.js', './pantry.webmanifest', './pantry-icon.svg',

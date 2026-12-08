@@ -10,7 +10,7 @@
     <link rel="icon" href="pantry-icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="pantry-apple-touch-icon.png">
     <title>SeShat Pantry</title>
-    <link rel="stylesheet" href="pantry.css?v=20261208a">
+    <link rel="stylesheet" href="pantry.css?v=20261208b">
 </head>
 <body>
 <header class="topbar">
@@ -70,6 +70,31 @@
                 <div><strong id="stockExpiryCount">0</strong><span>past or near date</span></div>
             </div>
         </div>
+        <section class="kitchen-overview" aria-labelledby="kitchenOverviewHeading">
+            <div class="storage-picker-heading"><div><p class="eyebrow">TODAY AT HOME</p><h2 id="kitchenOverviewHeading">Your kitchen overview</h2></div><button id="refreshKitchen" class="quiet-button" type="button">Refresh overview</button></div>
+            <p class="hint">Your current personal or household workspace, across every storage location.</p>
+            <p id="kitchenStatus" role="status" aria-live="polite"></p>
+            <div class="kitchen-overview-grid">
+                <section class="use-first" aria-labelledby="useFirstHeading">
+                    <h2 id="useFirstHeading">Use-first shelf</h2>
+                    <p class="hint">Positive-stock batches past or within three days of best-before. Check condition before using; a date is not a food-safety assessment.</p>
+                    <div id="useFirstItems" class="use-first-items"></div>
+                    <button id="useFirstRecipes" class="secondary" type="button">Find recipe ideas</button>
+                </section>
+                <section class="kitchen-overview-card" aria-labelledby="kitchenLowHeading">
+                    <h2 id="kitchenLowHeading">Running low</h2>
+                    <p class="hint">Batches at or below their configured low-stock level. Select one to review it.</p>
+                    <div id="kitchenLowItems" class="kitchen-overview-items"></div>
+                </section>
+                <section class="kitchen-overview-card" aria-labelledby="kitchenMealsHeading">
+                    <h2 id="kitchenMealsHeading">Today's meals</h2>
+                    <p id="kitchenMealsDate" class="hint"></p>
+                    <p id="kitchenMealsStatus" role="status" aria-live="polite"></p>
+                    <div id="kitchenMeals" class="kitchen-overview-items"></div>
+                    <button id="kitchenMealPlan" class="secondary" type="button">Open meal plan</button>
+                </section>
+            </div>
+        </section>
         <div class="stock-layout">
             <section class="stock-shelf" aria-labelledby="shelfHeading">
                 <div class="stock-section-heading">
@@ -78,17 +103,13 @@
                         <button id="addLowItems" class="secondary" type="button" hidden></button>
                         <button id="reviewRestock" class="secondary" type="button" aria-haspopup="dialog" hidden></button>
                         <button id="openPutAway" class="secondary" type="button">Put groceries away</button>
+                        <button id="stockBarcodeAdd" class="secondary" type="button" aria-haspopup="dialog">Add by barcode</button>
                         <button id="openStockAdd" class="primary" type="button" aria-haspopup="dialog">＋ Add to pantry</button>
                     </div>
                 </div>
                 <p id="stockStatus" role="status" aria-live="polite"></p>
                 <div id="stockUndo" class="inventory-undo" hidden><span id="stockUndoLabel"></span> <button id="undoStock" class="secondary" type="button">Undo</button></div>
                 <label class="stock-search">Find anything at home <input id="stockSearch" type="search" placeholder="Search items, locations or portion labels"></label>
-                <section class="use-first" aria-labelledby="useFirstHeading">
-                    <div class="storage-picker-heading"><h2 id="useFirstHeading">Use-first shelf</h2><button id="useFirstRecipes" class="secondary" type="button">Find recipe ideas</button></div>
-                    <p class="hint">Positive-stock batches past or within three days of best-before, across all locations. Check condition before using; a date is not a food-safety assessment.</p>
-                    <div id="useFirstItems" class="use-first-items"></div>
-                </section>
                 <p id="restockUnavailable" class="hint" hidden>Restock targets require the Pantry restock targets migration in Supabase.</p>
                 <p class="hint">Enter a decimal such as 0.5 for a partly used item. Quantities, low-stock levels, targets and best-before dates save when you leave the field. Add separate entries for batches with different dates.</p>
                 <section class="storage-picker" aria-labelledby="storagePickerHeading">
@@ -120,6 +141,7 @@
         <p id="priceHint" class="hint">Press Enter to add another. Use Edit for quantity, size and pricing.</p>
         <p id="offlineStatus" class="offline-status" role="status" aria-live="polite" hidden><span id="offlineStatusText"></span> <button id="retryOfflineSync" class="quiet-button" type="button" hidden>Retry sync</button></p>
         <button id="openItemDetails" class="secondary" type="button">Add with details</button>
+        <button id="listBarcodeAdd" class="secondary" type="button" aria-haspopup="dialog">Add by barcode</button>
         <button id="openRecipe" class="secondary" type="button">Add from food recipe</button>
         <button id="openHouseholdRecipe" class="secondary" type="button">Add from household recipe</button>
         <button id="moveList" class="secondary" type="button" hidden>Move list to household</button>
@@ -136,6 +158,8 @@
         <div class="dialog-heading"><h2 id="stockAddHeading">Add to your pantry</h2><button id="closeStockAdd" class="icon-button" type="button" aria-label="Close add to pantry">×</button></div>
         <p class="muted">Log an item you already have at home.</p>
         <label>Item <input id="stockName" maxlength="200" placeholder="e.g. rice" autocomplete="off" required></label>
+        <p id="stockBarcodeInfo" class="hint" hidden></p>
+        <button id="clearStockBarcode" class="quiet-button" type="button" hidden>Clear barcode / product photo</button>
         <div class="two-columns">
             <label>Quantity <input id="stockQty" type="number" min="0" step="any" value="1" required></label>
             <label>Unit <input id="stockUnit" maxlength="40" placeholder="e.g. bags"></label>
@@ -152,6 +176,17 @@
         <p class="hint">Add a separate entry for each batch. Dated batches show a warning within 3 days; push reminders require notifications enabled in <a href="settings.html">Settings</a>.</p>
         <p id="stockAddStatus" role="status" aria-live="polite"></p>
         <button id="saveStock" class="primary" type="submit">Add to pantry <span aria-hidden="true">＋</span></button>
+    </form>
+</dialog>
+
+<dialog id="transferDialog" aria-labelledby="transferHeading">
+    <form id="transferForm" class="dialog-body">
+        <div class="dialog-heading"><h2 id="transferHeading">Move a batch</h2><button id="closeTransfer" class="icon-button" type="button" aria-label="Close transfer">×</button></div>
+        <p id="transferDescription"></p>
+        <p class="hint">Moves the whole batch without merging it. Quantities, dates, photos, and portion labels stay unchanged. Moving to Freezer does not set a frozen-on date.</p>
+        <label>Move to <select id="transferLocation"></select></label>
+        <p id="transferStatus" role="status" aria-live="polite"></p>
+        <button id="saveTransfer" class="primary" type="submit">Move batch</button>
     </form>
 </dialog>
 
@@ -185,6 +220,7 @@
     <form id="editForm" class="dialog-body">
         <div class="dialog-heading"><h2 id="editHeading">Edit item</h2><button class="icon-button close-edit" type="button" aria-label="Close">×</button></div>
         <label>Name <input id="editName" maxlength="200" required></label>
+        <p id="itemBarcodeInfo" class="hint" hidden></p>
         <div class="two-columns"><label>Quantity <input id="editQuantity" type="number" min="0.01" step="any" required></label><label>Quantity unit (optional) <input id="editUnit" maxlength="40" placeholder="e.g. bags or kg" aria-describedby="quantityHelp"></label></div>
         <p id="quantityHelp" class="hint">How many you are buying: for example, 2 bags. Leave the unit blank for individual items.</p>
         <label>Estimated price per quantity unit ($) <input id="editPrice" type="number" min="0" max="9999999999.99" step="0.01" placeholder="e.g. price per bag or kg"></label>
@@ -240,6 +276,7 @@
     <form id="appearanceForm" class="dialog-body">
         <div class="dialog-heading"><h2 id="appearanceHeading">Item photo or emoji</h2><button id="closeAppearance" class="icon-button" type="button" aria-label="Close">×</button></div>
         <p id="appearanceItemName" class="muted"></p>
+        <p id="barcodeAddHelp" class="hint" hidden>Scan or enter a UPC/EAN code, look it up, and confirm the product. If it is unknown, continue to enter the item manually. Nothing is saved until you review the item details.</p>
         <label>Fallback emoji <select id="appearanceEmoji">
             <option value="">Automatic by item name</option><option>🥫</option><option>🥛</option><option>🍞</option><option>🥚</option><option>🧀</option><option>🥩</option><option>🐟</option><option>🥦</option><option>🍎</option><option>🍚</option><option>🍝</option><option>🧃</option><option>🧴</option><option>🧻</option><option>🧼</option><option>📦</option>
         </select></label>
@@ -249,8 +286,8 @@
         <video id="barcodeVideo" playsinline muted hidden></video>
         <button id="stopBarcode" class="secondary" type="button" hidden>Stop camera</button>
         <div id="productResult" hidden></div>
-        <label>Or upload your own photo <input id="appearanceFile" type="file" accept="image/jpeg,image/png,image/webp"></label>
-        <p class="hint">JPEG, PNG or WebP up to 10 MB. Your photo is stored privately in your Supabase account.</p>
+        <label id="appearanceUploadLabel">Or upload your own photo <input id="appearanceFile" type="file" accept="image/jpeg,image/png,image/webp"></label>
+        <p id="appearanceUploadHelp" class="hint">JPEG, PNG or WebP up to 10 MB. Your photo is stored privately in your Supabase account.</p>
         <button id="removeAppearancePhoto" class="secondary" type="button">Remove current photo</button>
         <p id="appearanceStatus" role="status" aria-live="polite"></p>
         <button id="saveAppearance" class="primary" type="submit">Save appearance</button>
@@ -348,6 +385,6 @@
 <script src="seshat-core.js"></script>
 <script src="pantry-pricing.js?v=20261205h"></script>
 <script src="recipe-quantities.js?v=20261208a"></script>
-<script src="pantry.js?v=20261208a"></script>
+<script src="pantry.js?v=20261208b"></script>
 </body>
 </html>

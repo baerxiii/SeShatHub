@@ -45,6 +45,24 @@ Locations sync with their personal or shared pantry entry. Checkout places
 purchases in an unassigned batch so they are not mixed with stock already in
 a known location; assign the location after checkout.
 
+Use **Move** on a collapsed inventory card to transfer a whole batch between
+Pantry, Fridge, Freezer, existing custom locations, or **Not set**. No need to
+expand the editing controls. Transfers keep quantity, photos, dates, and labels
+unchanged and never merge batches. Moving to Freezer does not imply a frozen-on
+date or a safe storage period. If someone moved the batch while the review was
+open, the transfer is rejected; refresh and reopen it. Transfers need a
+connection and are not included in quantity/removal Undo.
+
+The **Your kitchen overview** section combines the use-first shelf, batches
+at their configured low-stock levels, and today's saved breakfast, lunch, and
+dinner for the current personal or household workspace. Select a stock item
+to find and expand it, or open the meal plan to make changes. Servings are
+shown when saved with a meal. **Refresh overview** reloads inventory and today's
+plan; connection or plan-loading failures are displayed rather than presented
+as an empty plan. The overview uses this device's local calendar date.
+These shortcuts and overview require no additional SQL beyond the existing
+Pantry migrations.
+
 For restock targets, apply
 `supabase/migrations/20261206040000_pantry_restock_targets.sql` after the
 storage locations migration. Expand an entry to set or clear its optional
@@ -153,6 +171,16 @@ from Open Food Facts contributors under [CC BY-SA 3.0](https://creativecommons.o
 the product link gives source and contributor information. Product packaging
 may carry separate rights. The confirmed appearance follows a stock item to a
 shopping list and a checked list item through checkout into stock.
+
+Use **Add by barcode** directly from a shopping list or House pantry to reuse
+the camera scanner or enter a code manually. Camera access is requested only
+after **Scan with camera**; unsupported browsers can use manual entry.
+Look up and confirm a found product, then continue to item details to review
+the name, quantity, and location before saving anything. A confirmed stock
+product can prefill its container-size text; prices, dates, and shopping-list
+package sizes are not inferred. Unknown products can retain their manually
+entered barcode with an item name and emoji fallback, without a product photo.
+Cancelled lookups do not create items; failed item saves retain the draft.
 
 Use **Add from food recipe** or **Add from household recipe** on a shopping
 list to select ingredients from your saved recipes. Ingredients already in
