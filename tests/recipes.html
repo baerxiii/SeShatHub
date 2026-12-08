@@ -6,6 +6,7 @@
 <script>
 async function run(){
     const js = await (await fetch("../recipes.js")).text();
+    const quantities = await (await fetch("../recipe-quantities.js")).text();
     const setup = function(){
         window.rows = [
             {id:"food-id",user_id:"user",recipe_type:"food",title:"Pasta <b>",category:"Dinner",ingredients:"Pasta\nSauce",instructions:"Cook",notes:""},
@@ -81,9 +82,9 @@ async function run(){
         const source = await (await fetch("../" + (type === "food" ? "food" : "household") + "-recipes.html")).text();
         const frame = document.createElement("iframe");
         document.body.append(frame);
-        frame.srcdoc = source.replace(
-            '<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"><\/script>\n<script src="seshat-core.js"><\/script>\n<script src="recipes.js"><\/script>',
-            '<script>(' + setup.toString() + ')();<\/script><script>' + js + '<\/script>'
+        frame.srcdoc = source.replace("<head>", '<head><base href="' + new URL("../",location.href).href + '">').replace(
+            /<script src="https:\/\/cdn.jsdelivr.net\/npm\/@supabase\/supabase-js@2"><\/script>\s*<script src="seshat-core.js"><\/script>\s*(?:<script src="recipe-quantities.js[^"]*"><\/script>\s*)?<script src="recipes.js[^"]*"><\/script>/,
+            '<script>(' + setup.toString() + ')();<\/script><script>' + quantities + '<\/script><script>' + js + '<\/script>'
         );
         await new Promise(resolve => {frame.onload = resolve;});
         const win = frame.contentWindow;
@@ -126,6 +127,13 @@ async function run(){
         get("#createRecipe").click();
         get("#title").value = "New recipe";
         get("#ingredients").value = "First\nSecond";
+        if(type === "food"){
+            get("#servings").value = "4";
+            get("#addIngredientRow").click();
+            get('[data-ingredient-field="name"]').value = "Rice";
+            get('[data-ingredient-field="quantity"]').value = "2";
+            get('[data-ingredient-field="unit"]').value = "cups";
+        }
         win.fail = "insert";
         get("#recipeForm").requestSubmit();
         await wait(() => get("#formMessage").textContent.includes("offline"),type + " create error");
@@ -134,7 +142,25 @@ async function run(){
         get("#recipeForm").requestSubmit();
         await wait(() => !get("#recipeDialog").open && win.rows.length === 4,type + " created");
         check(win.rows[3].recipe_type === type && win.rows[3].user_id === "user",type + " create scope");
+        if(type === "food"){
+            check(win.rows[3].ingredient_rows[0].quantity === 2 && win.rows[3].servings === 4,"structured quantities and servings persisted");
+            check(win.rows[3].ingredients === "First\nSecond","original ingredient text preserved");
+        }
         await wait(() => doc.querySelectorAll(".recipe-card").length === 2,type + " refresh");
+        if(type === "food"){
+            const scaled = doc.querySelector('[data-recipe-id="' + win.rows[3].id + '"]');
+            const servings = scaled.querySelector('input[type="number"]');
+            servings.value = "2";
+            servings.dispatchEvent(new win.Event("input"));
+            check(scaled.textContent.includes("1 cups Rice"),"food recipe card scales servings");
+            for(const width of [320,768]){
+                frame.style.width = width + "px";
+                get("#createRecipe").click();
+                get("#addIngredientRow").click();
+                check(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth,"structured ingredient editor fits at " + width + "px");
+                get("#cancelRecipe").click();
+            }
+        }
         check(get(".recipe-card").open,type + " expansion survives creation refresh");
         get(".edit-button").click();
         const original = get("#title").value;

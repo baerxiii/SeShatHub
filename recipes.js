@@ -28,7 +28,7 @@
         const search = get("searchBox").value.trim().toLowerCase();
         const matches = recipes.filter(recipe => fields.some(field =>
             (recipe[field] || "").toLowerCase().includes(search)
-        ));
+        ) || (recipe.ingredient_rows || []).some(row => row.name.toLowerCase().includes(search)));
         const list = get("recipeList");
         list.querySelectorAll("details.recipe-card").forEach(card => {
             if(card.open) expandedRecipes.add(card.dataset.recipeId);
@@ -79,6 +79,22 @@
             title.textContent = recipe.title;
             summary.append(title);
             card.append(summary);
+            if(type === "food" && recipe.ingredient_rows?.length){
+                const scale = document.createElement("section");
+                const label = document.createElement("label");
+                label.textContent = "Prepare servings";
+                const input = document.createElement("input");
+                input.type = "number"; input.min = "0.01"; input.max = "1000"; input.step = "any"; input.value = recipe.servings;
+                const output = document.createElement("p"); output.className = "recipe-text";
+                const status = document.createElement("p"); status.setAttribute("role","status");
+                const update = () => {
+                    try { output.textContent = window.recipeQuantities.lines(recipe,input.valueAsNumber).join("\n"); status.textContent = ""; }
+                    catch(error) { output.textContent = ""; status.textContent = error.message; }
+                };
+                input.addEventListener("input",update);
+                update();
+                label.append(input); scale.append(label,output,status); card.append(scale);
+            }
             for(const [field,heading] of [
                 ["ingredients","Ingredients and quantities"],
                 ["instructions","Instructions"],
@@ -179,6 +195,7 @@
         if(dialog.open) return;
         editingId = null;
         form.reset();
+        if(type === "food") get("ingredientRows").replaceChildren();
         get("dialogHeading").textContent = "Add " + label + " Recipe";
         get("formMessage").textContent = "";
         dialog.showModal();
@@ -188,12 +205,32 @@
         if(dialog.open) return;
         editingId = recipe.id;
         fields.forEach(field => { get(field).value = recipe[field] || ""; });
+        if(type === "food"){
+            get("servings").value = recipe.servings || "";
+            get("ingredientRows").replaceChildren();
+            (recipe.ingredient_rows || []).forEach(addIngredientRow);
+        }
         get("dialogHeading").textContent = "Edit " + label + " Recipe";
         get("formMessage").textContent = "";
         dialog.showModal();
     }
 
     get("createRecipe").addEventListener("click",openCreate);
+    function addIngredientRow(row = {}){
+        const container = document.createElement("div"); container.className = "ingredient-edit-row";
+        for(const [field,title,type,maxLength] of [["name","Ingredient","text",200],["quantity","Quantity","number",null],["unit","Unit","text",40]]){
+            const label = document.createElement("label"); label.textContent = title;
+            const input = document.createElement("input"); input.type = type; input.dataset.ingredientField = field; input.value = row[field] ?? "";
+            if(maxLength) input.maxLength = maxLength;
+            if(field === "name") input.required = true;
+            if(type === "number"){ input.min = "0.000001"; input.max = "1000000"; input.step = "any"; }
+            label.append(input); container.append(label);
+        }
+        const remove = document.createElement("button"); remove.type = "button"; remove.className = "button"; remove.textContent = "Remove ingredient";
+        remove.addEventListener("click",() => container.remove()); container.append(remove);
+        get("ingredientRows").append(container);
+    }
+    if(type === "food") get("addIngredientRow").addEventListener("click",() => addIngredientRow());
     get("searchBox").addEventListener("input",render);
     get("cancelRecipe").addEventListener("click",() => dialog.close());
     dialog.addEventListener("cancel",event => {
@@ -216,6 +253,16 @@
             const user = await getUser();
             const values = Object.fromEntries(fields.map(field => [field,get(field).value]));
             values.title = title;
+            if(type === "food"){
+                values.servings = get("servings").value ? get("servings").valueAsNumber : null;
+                values.ingredient_rows = [...get("ingredientRows").children].map(row => ({
+                    name:row.querySelector('[data-ingredient-field="name"]').value.trim(),
+                    quantity:row.querySelector('[data-ingredient-field="quantity"]').value ? row.querySelector('[data-ingredient-field="quantity"]').valueAsNumber : null,
+                    unit:row.querySelector('[data-ingredient-field="unit"]').value.trim()
+                }));
+                if(values.ingredient_rows.length > 200) throw new Error("Use at most 200 structured ingredients.");
+                if(values.ingredient_rows.length && !(values.servings > 0 && values.servings <= 1000)) throw new Error("Enter recipe servings to use structured ingredients.");
+            }
             values.updated_at = new Date().toISOString();
             let result;
             if(editingId !== null){

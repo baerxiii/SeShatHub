@@ -6,6 +6,7 @@ async function run() {
     const source = await (await fetch("../pantry.html")).text();
     const js = await (await fetch("../pantry.js")).text();
     const pricing = await (await fetch("../pantry-pricing.js")).text();
+    const quantities = await (await fetch("../recipe-quantities.js")).text();
     const setup = function () {
         window.confirm = () => true;
         localStorage.removeItem("pantry_region_user");
@@ -48,6 +49,7 @@ async function run() {
         };
         window.objects = {};
         window.calls = [];
+        window.undoRows = {};
         window.seshat = {supabase:{
             auth:{getUser:async () => window.forceOfflineStartup
                 ? ({data:{user:null},error:{name:"AuthRetryableFetchError",message:"Failed to fetch"}})
@@ -123,6 +125,27 @@ async function run() {
                 return query;
             },
             rpc:async (name, payload) => {
+                if (name === "pantry_edit_stock") {
+                    if (window.undoRows[payload.p_operation]) return {data:payload.p_operation,error:null};
+                    const row = window.rows.pantry_stock.find(row => row.id === payload.p_id);
+                    if (!row || row.quantity !== payload.p_expected) return {error:{message:"Quantity changed"}};
+                    window.undoRows[payload.p_operation] = {...row};
+                    if (payload.p_remove) window.rows.pantry_stock = window.rows.pantry_stock.filter(entry => entry.id !== row.id);
+                    else row.quantity = payload.p_quantity;
+                    return {data:payload.p_operation,error:null};
+                }
+                if (name === "pantry_undo_stock") {
+                    const row = window.undoRows[payload.p_operation];
+                    if (!row) return {error:{message:"Undo unavailable"}};
+                    const current = window.rows.pantry_stock.find(entry => entry.id === row.id);
+                    if (current) Object.assign(current, row); else window.rows.pantry_stock.push({...row});
+                    return {data:null,error:null};
+                }
+                if (name === "pantry_put_away") {
+                    if (window.failPutAway) return {error:{message:"Inventory changed"}};
+                    payload.p_items.forEach(item => { window.rows.pantry_stock.find(entry => entry.id === item.id).storage_location = item.location; });
+                    return {data:null,error:null};
+                }
                 if (name === "pantry_my_household") return {data:window.household ? [window.household] : [],error:null};
                 if (name === "pantry_pending_invitations") return {data:[],error:null};
                 if (name === "pantry_household_people") return {data:[{user_id:"user",email:"owner@example.test",is_owner:true}],error:null};
@@ -169,9 +192,9 @@ async function run() {
         {id:"item-2",user_id:"user",list_id:"list-1",name:"Bread",quantity:1,unit:"",checked:false}
     ]));
     localStorage.removeItem("seshat_pantry_offline_v1_user_queue");
-    frame.srcdoc = source.replace("<head>", '<head><base href="../">').replace(
-        /<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/@supabase\/supabase-js@2"[^>]*><\/script>\s*<script src="seshat-core\.js"><\/script>\s*<script src="pantry-pricing\.js[^"]*"><\/script>\s*<script src="pantry\.js[^"]*"><\/script>/,
-        '<script>window.forceOfflineStartup=true;(' + setup.toString() + ')();<\/script><script>' + pricing + '<\/script><script>' + js + '<\/script>'
+    frame.srcdoc = source.replace("<head>", '<head><base href="' + new URL("../",location.href).href + '">').replace(
+        /<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/@supabase\/supabase-js@2"[^>]*><\/script>\s*<script src="seshat-core\.js"><\/script>\s*<script src="pantry-pricing\.js[^"]*"><\/script>\s*<script src="recipe-quantities\.js[^"]*"><\/script>\s*<script src="pantry\.js[^"]*"><\/script>/,
+        '<script>window.forceOfflineStartup=true;(' + setup.toString() + ')();<\/script><script>' + pricing + '<\/script><script>' + quantities + '<\/script><script>' + js + '<\/script>'
     );
     await new Promise(resolve => frame.onload = resolve);
     const win = frame.contentWindow, doc = frame.contentDocument, get = id => doc.getElementById(id);
@@ -519,7 +542,12 @@ async function run() {
         check(card.scrollWidth <= card.clientWidth,`pantry controls fit at ${width}px`);
     }
     get("stockItems").querySelector('[aria-label="Use one Rice"]').click();
-    await wait(() => win.rows.pantry_stock[0].quantity === 0,"use stock quantity");
+    await wait(() => win.rows.pantry_stock[0].quantity === 0 && get("stockItems").querySelector(".stock-quantity-input").value === "0","use stock quantity");
+    check(!get("stockUndo").hidden,"quantity change offers undo");
+    get("undoStock").click();
+    await wait(() => win.rows.pantry_stock[0].quantity === 0.75 && get("stockItems").querySelector(".stock-quantity-input").value === "0.75","undo restores quantity");
+    get("stockItems").querySelector('[aria-label="Use one Rice"]').click();
+    await wait(() => win.rows.pantry_stock[0].quantity === 0 && get("stockItems").querySelector(".stock-quantity-input").value === "0","use stock after undo");
     check(!get("stockAddDialog").open,"add form starts closed");
     get("openStockAdd").click();
     check(get("stockAddDialog").open && doc.activeElement === get("stockName"),"add button opens dialog and focuses item");
@@ -532,6 +560,8 @@ async function run() {
     get("stockSize").value = "1 kg";
     get("stockBestBefore").value = dateAfter(2);
     get("stockLocation").value = "Freezer";
+    get("stockFrozenOn").value = dateAfter(-1);
+    get("stockPortionLabel").value = "Two portions";
     win.failStockInsert = true;
     get("stockForm").requestSubmit();
     await wait(() => get("stockAddStatus").textContent.includes("Unable to save"),"save error displayed in dialog");
@@ -540,6 +570,13 @@ async function run() {
     get("stockForm").requestSubmit();
     await wait(() => !get("stockAddDialog").open && get("stockStatus").textContent.includes("Added Oats"),"add pantry item closes dialog");
     check(win.rows.pantry_stock.length === 2 && win.rows.pantry_stock[1].quantity === 0.5 && win.rows.pantry_stock[1].container_size === "1 kg" && win.rows.pantry_stock[1].best_before === dateAfter(2) && win.rows.pantry_stock[1].storage_location === "Freezer" && get("stockItems").textContent.includes("1 kg each"),"fractional dated batch, size and location saved and displayed");
+    check(win.rows.pantry_stock[1].frozen_on === dateAfter(-1) && win.rows.pantry_stock[1].portion_label === "Two portions","freezer date and portion label saved");
+    get("stockSearch").value = "Two portions";
+    get("stockSearch").dispatchEvent(new win.Event("input"));
+    check(get("stockItems").textContent.includes("Oats") && !get("stockItems").textContent.includes("Rice"),"search finds portion labels across storage locations");
+    check(get("useFirstItems").textContent.includes("Oats"),"dated positive-stock batch appears on use-first shelf");
+    get("stockSearch").value = "";
+    get("stockSearch").dispatchEvent(new win.Event("input"));
     get("backToList").click();
     await wait(() => !get("listView").hidden,"return to shopping list (" + win.location.hash + ")");
     get("regionButton").click();
@@ -746,6 +783,53 @@ async function run() {
     sharedTarget.value = "4";
     sharedTarget.dispatchEvent(new win.Event("change"));
     await wait(() => win.rows.pantry_restock_targets.some(row => row.target_quantity === 4 && row.household_id === "home-1"),"shared target saved independently");
+    win.rows.pantry_stock.push({id:"putaway-test",user_id:"user",household_id:"home-1",name:"Test beans",quantity:2,unit:"cans",storage_location:""});
+    get("openPutAway").click();
+    await wait(() => get("putAwayDialog").open,"put-away review opens");
+    const assignment = get("putAwayItems").querySelector('[data-stock-id="putaway-test"]');
+    assignment.value = "Pantry";
+    win.failPutAway = true;
+    get("putAwayForm").requestSubmit();
+    await wait(() => get("putAwayStatus").textContent.includes("Inventory changed"),"put-away error retains review");
+    check(get("putAwayDialog").open && assignment.value === "Pantry","put-away draft survives failure");
+    win.failPutAway = false;
+    get("putAwayForm").requestSubmit();
+    await wait(() => !get("putAwayDialog").open && win.rows.pantry_stock.find(entry => entry.id === "putaway-test").storage_location === "Pantry","put-away assigns selected batches");
+    get("stockSearch").value = "Test beans";
+    get("stockSearch").dispatchEvent(new win.Event("input"));
+    get("stockItems").querySelector('button[aria-label^="Remove Test beans"]').click();
+    await wait(() => !win.rows.pantry_stock.some(entry => entry.id === "putaway-test") && !get("stockItems").querySelector(".stock-card"),"inventory batch removed");
+    get("undoStock").click();
+    await wait(() => win.rows.pantry_stock.some(entry => entry.id === "putaway-test") && get("stockStatus").textContent === "Inventory action undone.","undo restores removed batch");
+    doc.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
+    get("newListName").value = "Kitchen test";
+    get("newListForm").requestSubmit();
+    await wait(() => get("listTitle").textContent === "Kitchen test","create shared list for recipe review");
+    win.rows.pantry_stock.find(entry => entry.id === "putaway-test").best_before = dateAfter(2);
+    win.rows.seshat_hub_recipes.push({id:"scaled-test",user_id:"user",recipe_type:"food",title:"Bean dinner",ingredients:"Keep original instructions",servings:2,ingredient_rows:[{name:"Test beans",quantity:2,unit:"cans"},{name:"Carrots",quantity:1,unit:"kg"}]});
+    get("useFirstRecipes").click();
+    await wait(() => get("useFirstDialog").open && get("useFirstRecipeItems").textContent.includes("Bean dinner"),"use-first recipes match dated stock");
+    get("useFirstRecipeItems").querySelector("button").click();
+    check(get("recipeDialog").open && !get("useFirstDialog").open,"recipe review replaces use-first dialog");
+    get("recipeServings").value = "";
+    get("recipeServings").dispatchEvent(new win.Event("input"));
+    check(get("addRecipeItems").disabled && !get("recipeIngredients").children.length,"invalid servings cannot add stale ingredients");
+    get("recipeServings").value = "4";
+    get("recipeServings").dispatchEvent(new win.Event("input"));
+    check(get("recipeIngredients").textContent.includes("4 cans Test beans") && get("recipeIngredients").textContent.includes("2 kg Carrots"),"recipe review scales quantities for chosen servings");
+    get("addRecipeItems").click();
+    await wait(() => !get("recipeDialog").open && win.rows.pantry_items.some(entry => entry.name === "2 kg Carrots"),"scaled recipe ingredient added after review");
+    get("mealPlanButton").click();
+    await wait(() => get("mealPlanDays").querySelector('[value="scaled-test"]'),"structured recipe available for meal planning");
+    const plannedRecipe = get("mealPlanDays").querySelector('[data-plan-slot="mon_breakfast"]');
+    plannedRecipe.value = "scaled-test";
+    plannedRecipe.dispatchEvent(new win.Event("change"));
+    const plannedServings = get("mealPlanDays").querySelector('[data-plan-servings="mon_breakfast"]');
+    plannedServings.value = "4";
+    plannedServings.dispatchEvent(new win.Event("input"));
+    get("saveMealPlan").click();
+    await wait(() => get("mealPlanStatus").textContent === "Meal plan saved.","scaled meal plan saved");
+    check(win.rows.pantry_meal_plans.some(plan => plan.slots.mon_breakfast?.servings === 4 && plan.slots.mon_breakfast.ingredients.includes("4 cans Test beans")),"meal plan retains servings and scaled ingredient snapshot");
     document.getElementById("result").textContent = "Pantry tests passed.";
 }
 run().catch(error => { console.error(error); document.getElementById("result").textContent = "Pantry tests failed: " + error.message; });

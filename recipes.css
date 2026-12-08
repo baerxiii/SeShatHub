@@ -2,6 +2,11 @@
     box-sizing:border-box;
 }
 
+.ingredient-edit-row{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px;padding:14px 0;border-bottom:1px solid #64748b}
+.ingredient-edit-row .button{grid-column:1/-1;justify-self:start}
+fieldset{min-width:0;margin:18px 0;border:1px solid #64748b;border-radius:12px}
+@media(max-width:540px){.ingredient-edit-row{grid-template-columns:1fr}.ingredient-edit-row>*{min-width:0}}
+
 body{
     margin:0;
     font-family:'Segoe UI',sans-serif;

@@ -74,6 +74,37 @@ Recipes that use pantry items past or within three days of their best-before
 date are marked in the recipe picker; selecting one shows which items match.
 This is a suggestion only and does not change the plan or shopping list.
 
+For the kitchen workflow tools, apply
+`supabase/migrations/20261208000000_pantry_kitchen_tools.sql` once after
+the earlier Pantry and recipes migrations. **Put groceries away** opens
+after checkout and is also available in **House pantry**. Assign locations
+to selected unassigned batches; blank locations are skipped. The review
+moves whole batches, which may include older unassigned stock, and saves
+all selected assignments together or none if inventory changed.
+
+Search inventory by name, location, or portion label across all storage
+locations. Low-stock and restock actions use the currently visible items;
+summary counts still cover every location. The **Use first** shelf shows
+positive stock past or within three days of its best-before date, with
+matching saved food recipes available for ingredient review.
+Optional **Frozen on** dates and portion/leftover labels describe batches;
+they do not predict safe storage times. New purchases never merge into
+frozen or labelled batches.
+
+Quantity changes and batch removals offer **Undo** for the last action on
+this browser, account, and workspace for up to 24 hours. Undo checks current
+access and refuses to overwrite subsequent changes. Metadata edits and
+put-away assignments are not undoable.
+
+Food Recipes supports optional servings and structured ingredient
+name/quantity/unit rows. Include every ingredient in these rows when using
+them: they replace free-text ingredients for shopping and scaling, while
+the original text remains available as a reference. Blank quantities stay
+unmeasured (for example, salt to taste). Adjust servings on recipe cards,
+in shopping ingredient reviews, or per meal-plan slot. Meal plans save the
+chosen servings and scaled ingredient snapshot. Legacy ingredient text is
+never parsed or scaled automatically; household recipes are unchanged.
+
 Pantry caches the app shell and each opened personal or household list on this
 device. While offline, you can view the last saved list, add items, and check
 items in or out of the cart; those changes are kept locally and synced when

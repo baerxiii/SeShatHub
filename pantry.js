@@ -44,7 +44,7 @@
         get("stockButton").disabled = !connected;
         ["historyButton", "pricesButton", "spendingButton", "regionButton", "householdButton", "mealPlanButton",
             "openItemDetails", "openRecipe", "openHouseholdRecipe", "moveList", "deleteList",
-            "openStockAdd", "addLowItems", "reviewRestock"].forEach(id => { get(id).disabled = !connected; });
+            "openStockAdd", "addLowItems", "reviewRestock", "openPutAway", "useFirstRecipes", "undoStock"].forEach(id => { get(id).disabled = !connected; });
         get("newListForm").querySelectorAll("input,button").forEach(control => { control.disabled = !connected; });
         get("postalForm").querySelectorAll("input,button").forEach(control => { control.disabled = !connected; });
         get("saveTrip").disabled = !connected;
@@ -209,6 +209,7 @@
         if (pendingSave) throw new Error("Finish retrying the pending checkout before switching workspaces.");
         if (next && !household) throw new Error("Join or create a household first.");
         shared = next;
+        get("stockSearch").value = "";
         localStorage.setItem("pantry_workspace_" + user.id, shared ? household.id : "personal");
         activeId = null;
         locationFilter = "all";
@@ -376,7 +377,6 @@
             if (!url || !icon.isConnected) return;
             const image = $("img");
             image.alt = "";
-            image.loading = "lazy";
             image.addEventListener("load", () => icon.replaceChildren(image));
             image.src = url;
         };
@@ -756,6 +756,7 @@
             caption.append($("span", "storage-room-count", `${entries.length} item${entries.length === 1 ? "" : "s"}`));
             button.append(art, caption);
             button.addEventListener("click", () => {
+                get("stockSearch").value = "";
                 locationFilter = filter;
                 get("stockLocationFilter").value = filter;
                 renderStock();
@@ -772,6 +773,7 @@
             button.type = "button";
             button.setAttribute("aria-pressed", String(locationFilter === filter));
             button.addEventListener("click", () => {
+                get("stockSearch").value = "";
                 locationFilter = filter;
                 get("stockLocationFilter").value = filter;
                 renderStock();
@@ -780,14 +782,19 @@
         }
     }
     function visibleStock() {
+        const search = get("stockSearch").value.trim().toLocaleLowerCase();
+        if (search) return stock.filter(entry => [entry.name, entry.storage_location, entry.portion_label]
+            .some(value => String(value || "").toLocaleLowerCase().includes(search)));
         if (locationFilter === "all") return stock;
         if (locationFilter === "unassigned") return stock.filter(entry => !locationKey(entry.storage_location));
         return stock.filter(entry => "place:" + locationKey(entry.storage_location) === locationFilter);
     }
     get("stockLocationFilter").addEventListener("change", () => {
+        get("stockSearch").value = "";
         locationFilter = get("stockLocationFilter").value;
         renderStock();
     });
+    get("stockSearch").addEventListener("input", renderStock);
     const isLow = entry => Number(entry.min_quantity) > 0 && Number(entry.quantity) <= Number(entry.min_quantity);
     function expiryStatus(entry, now = new Date()) {
         if (!entry.best_before || Number(entry.quantity) <= 0) return "";
@@ -855,6 +862,9 @@
         assertResult(await sb.from("pantry_items").insert(values));
     }
     function assertStockResult(result) {
+        if (result.error && (["PGRST202", "42883"].includes(result.error.code) || /frozen_on|portion_label/.test(result.error.message || ""))) {
+            throw new Error("This inventory feature requires the kitchen tools migration in Supabase.");
+        }
         if (result.error && ["PGRST204", "42703"].includes(result.error.code) && /storage_location/i.test(result.error.message || "")) {
             throw new Error("Storage locations require the pantry storage locations migration in Supabase.");
         }
@@ -867,18 +877,146 @@
         return assertResult(result);
     }
     async function changeStock(entry, fields) {
+        if (Object.keys(fields).length === 1 && "quantity" in fields) {
+            await editStockWithUndo(entry, fields.quantity);
+            return;
+        }
         assertStockResult(await sb.from("pantry_stock").update(fields).eq("user_id", dataOwner()).eq("id", entry.id));
         await loadStock();
     }
+    const undoKey = () => `pantry_stock_undo_${user.id}_${workspaceKey()}`;
+    function renderStockUndo() {
+        const pending = user ? readOffline(undoKey()) : null;
+        get("stockUndo").hidden = !pending;
+        get("stockUndoLabel").textContent = pending?.label || "";
+    }
+    async function editStockWithUndo(entry, quantity, remove = false) {
+        const previous = user ? readOffline(undoKey()) : null;
+        let pending = previous;
+        const request = {p_id: entry.id, p_quantity: quantity ?? null, p_remove: remove, p_expected: Number(entry.quantity)};
+        if (!pending?.request || JSON.stringify(pending.request) !== JSON.stringify(request)) {
+            pending = {operation: crypto.randomUUID(), request, label: `${remove ? "Removed" : "Changed quantity for"} ${entry.name}.`};
+        }
+        writeOffline(undoKey(), pending);
+        const result = await sb.rpc("pantry_edit_stock", {p_operation: pending.operation, ...request});
+        if (result.error && result.status !== 0) {
+            if (previous) writeOffline(undoKey(), previous);
+            else localStorage.removeItem(undoKey());
+            renderStockUndo();
+        }
+        assertStockResult(result);
+        renderStockUndo();
+        await loadStock();
+    }
+    get("undoStock").addEventListener("click", () => run(async () => {
+        const pending = readOffline(undoKey());
+        if (!pending) throw new Error("No inventory action is available to undo.");
+        assertResult(await sb.rpc("pantry_undo_stock", {p_operation: pending.operation}));
+        localStorage.removeItem(undoKey());
+        renderStockUndo();
+        await loadStock();
+        showMessage("stockStatus", "Inventory action undone.");
+    }, "stockStatus"));
+    function renderUseFirst() {
+        const box = get("useFirstItems");
+        box.replaceChildren();
+        const entries = stock.filter(entry => expiryStatus(entry)).sort((a, b) => a.best_before.localeCompare(b.best_before));
+        for (const entry of entries) {
+            const button = $("button", "use-first-item");
+            button.type = "button";
+            button.append($("strong", "", entry.name), $("span", "", `${entry.quantity} ${entry.unit || ""} · ${entry.storage_location || "Not set"}`),
+                $("small", "", `${expiryStatus(entry)} · ${entry.best_before}`));
+            button.addEventListener("click", () => {
+                get("stockSearch").value = entry.name;
+                expandedStock.add(entry.id);
+                renderStock();
+                get("stockItems").scrollIntoView({block: "start"});
+            });
+            box.append(button);
+        }
+        if (!entries.length) box.append($("p", "muted", "Nothing needs using soon."));
+    }
+    let putAwayRows = [];
+    async function openPutAway() {
+        await loadStock();
+        putAwayRows = stock.filter(entry => !entry.storage_location && Number(entry.quantity) > 0).slice(0, 200);
+        const box = get("putAwayItems");
+        box.replaceChildren();
+        for (const entry of putAwayRows) {
+            const label = $("label", "put-away-row", `${entry.name} · ${entry.quantity} ${entry.unit || ""}`);
+            const input = $("input");
+            input.setAttribute("list", "stockLocationOptions");
+            input.maxLength = 80;
+            input.placeholder = "Choose or type a location";
+            input.dataset.stockId = entry.id;
+            label.append(input);
+            box.append(label);
+        }
+        showMessage("putAwayStatus", putAwayRows.length ? "" : "Everything is already put away.");
+        get("savePutAway").disabled = !putAwayRows.length;
+        get("putAwayDialog").showModal();
+    }
+    get("openPutAway").addEventListener("click", () => run(openPutAway, "stockStatus"));
+    get("closePutAway").addEventListener("click", () => get("putAwayDialog").close());
+    get("putAwayForm").addEventListener("submit", event => {
+        event.preventDefault();
+        run(async () => {
+            const selected = [...get("putAwayItems").querySelectorAll("input")].filter(input => input.value.trim()).map(input => ({
+                id: input.dataset.stockId, location: input.value.trim(), quantity: Number(putAwayRows.find(entry => entry.id === input.dataset.stockId).quantity)
+            }));
+            if (!selected.length) throw new Error("Choose a location for at least one batch.");
+            assertResult(await sb.rpc("pantry_put_away", {p_items: selected}));
+            get("putAwayDialog").close();
+            await loadStock();
+            showMessage("stockStatus", "Groceries put away.");
+        }, "putAwayStatus");
+    });
+    get("closeUseFirst").addEventListener("click", () => get("useFirstDialog").close());
+    get("useFirstRecipes").addEventListener("click", () => run(async () => {
+        await loadStock();
+        const rows = assertResult(await sb.from("seshat_hub_recipes").select("*").eq("user_id", user.id).eq("recipe_type", "food").order("title")) || [];
+        const box = get("useFirstRecipeItems");
+        box.replaceChildren();
+        for (const recipe of rows) {
+            const lines = window.recipeQuantities.lines(recipe);
+            const matches = recipeExpiryMatches(lines.join("\n"));
+            if (!matches.length) continue;
+            const article = $("article", "use-first-recipe");
+            article.append($("h3", "", recipe.title), $("p", "hint", "Uses: " + matches.map(entry => entry.name).join(", ")));
+            const button = $("button", "secondary", "Review ingredients");
+            button.type = "button";
+            button.disabled = !activeId;
+            button.addEventListener("click", () => {
+                recipes = [recipe];
+                recipeDialogMode = "recipe";
+                get("recipeSelectLabel").hidden = false;
+                const option = $("option", "", recipe.title); option.value = recipe.id;
+                get("recipeSelect").replaceChildren(option);
+                get("recipeHeading").textContent = "Add from food recipe";
+                get("addRecipeItems").textContent = "Add selected to list";
+                resetRecipeServings();
+                renderRecipe();
+                showMessage("recipeStatus", "");
+                get("useFirstDialog").close();
+                get("recipeDialog").showModal();
+            });
+            article.append(button);
+            box.append(article);
+        }
+        showMessage("useFirstStatus", box.childElementCount ? (activeId ? "" : "Select a shopping list to add ingredients.") : "No saved food recipes match use-first items.");
+        get("useFirstDialog").showModal();
+    }, "stockStatus"));
     const expandedStock = new Set();
     function renderStock() {
         const box = get("stockItems");
         const canEdit = navigator.onLine && !offlineMode;
+        renderStockUndo();
+        renderUseFirst();
         box.replaceChildren();
         renderLocations();
         const visible = visibleStock();
         const selectedLocation = get("stockLocationFilter").selectedOptions[0]?.textContent || "All locations";
-        get("shelfHeading").textContent = locationFilter === "all" ? "Everything at home"
+        get("shelfHeading").textContent = get("stockSearch").value.trim() ? "Search results across all locations" : locationFilter === "all" ? "Everything at home"
             : locationFilter === "unassigned" ? "Items without a location"
                 : `Inside your ${selectedLocation.toLocaleLowerCase()}`;
         const groups = restockGroups(), suggestions = restockAvailable ? restockSuggestions() : [];
@@ -903,7 +1041,7 @@
             const summary = $("summary", "stock-card-summary");
             const icon = appearanceIcon(entry, "stock-card-icon");
             const name = $("div", "stock-card-name", entry.name);
-            const description = `${entry.quantity}${entry.unit ? " " + entry.unit : ""} on hand${entry.container_size ? " · " + entry.container_size + " each" : ""}${entry.best_before ? " · best before " + entry.best_before : ""}${entry.storage_location ? " · " + entry.storage_location : ""}`;
+            const description = `${entry.quantity}${entry.unit ? " " + entry.unit : ""} on hand${entry.container_size ? " · " + entry.container_size + " each" : ""}${entry.best_before ? " · best before " + entry.best_before : ""}${entry.storage_location ? " · " + entry.storage_location : ""}${entry.frozen_on ? " · frozen " + entry.frozen_on : ""}${entry.portion_label ? " · " + entry.portion_label : ""}`;
             name.append($("span", "stock-card-quantity", description));
             if (isLow(entry)) name.append($("span", "low-badge", "Running low"));
             const expiry = expiryStatus(entry);
@@ -968,8 +1106,7 @@
             remove.addEventListener("click", () => {
                 if (!window.confirm(`Remove "${batchName}" from your pantry?`)) return;
                 run(async () => {
-                    assertResult(await sb.from("pantry_stock").delete().eq("user_id", dataOwner()).eq("id", entry.id));
-                    await loadStock();
+                    await editStockWithUndo(entry, null, true);
                 }, "stockStatus");
             });
             const controls = $("div", "stock-card-controls");
@@ -1065,6 +1202,18 @@
                 }
             });
             locationLabel.append(locationInput);
+            const freezerFields = $("div", "two-columns stock-size-label");
+            for (const [field, title, type] of [["frozen_on", "Frozen on", "date"], ["portion_label", "Portion / leftovers label", "text"]]) {
+                const label = $("label", "stock-level-label", title), input = $("input");
+                input.type = type; input.value = entry[field] || ""; input.disabled = !canEdit;
+                if (type === "text") input.maxLength = 120;
+                input.setAttribute("aria-label", `${title} for ${batchName}`);
+                input.addEventListener("change", () => run(async () => {
+                    try { await changeStock(entry, {[field]: input.value.trim() || (type === "date" ? null : "")}); }
+                    catch (error) { input.value = entry[field] || ""; throw error; }
+                }, "stockStatus"));
+                label.append(input); freezerFields.append(label);
+            }
             const appearance = $("button", "quiet-button", "Photo / emoji");
             appearance.type = "button";
             appearance.disabled = !canEdit;
@@ -1077,14 +1226,15 @@
             move.addEventListener("click", () => run(() => moveEntry("pantry_stock", entry), "stockStatus"));
             const credit = appearanceCredit(entry);
             controls.append(stepControls, add, remove);
-            row.append(summary, levels, sizeLabel, dateLabel, locationLabel, targetLabel, targetHint, appearance, move);
+            row.append(summary, levels, sizeLabel, dateLabel, locationLabel, freezerFields, targetLabel, targetHint, appearance, move);
             if (credit) row.append(credit);
             row.append(controls);
             box.append(row);
         }
         if (!visible.length) {
             const empty = $("div", "stock-empty");
-            if (stock.length) empty.append($("h3", "", "No items in this location"), $("p", "muted", "Choose another location or assign a location to an item."));
+            if (get("stockSearch").value.trim()) empty.append($("h3", "", "No matching items"), $("p", "muted", "Try an item name, location or portion label."));
+            else if (stock.length) empty.append($("h3", "", "No items in this location"), $("p", "muted", "Choose another location or assign a location to an item."));
             else if (offlineMode || !navigator.onLine) empty.append($("h3", "", "House pantry needs a connection"), $("p", "muted", "Your saved shopping lists remain available offline."));
             else empty.append($("span", "stock-empty-icon", "🫙"), $("h3", "", "Your shelves are ready"), $("p", "muted", "Add the things you keep at home and your pantry will take shape."));
             box.append(empty);
@@ -1185,7 +1335,10 @@
                 if (get("stockBestBefore").value) Object.assign(values, expiryFields(get("stockBestBefore").value));
                 const location = get("stockLocation").value.trim();
                 if (location) values.storage_location = location;
+                if (get("stockFrozenOn").value) values.frozen_on = get("stockFrozenOn").value;
+                if (get("stockPortionLabel").value.trim()) values.portion_label = get("stockPortionLabel").value.trim();
                 assertStockResult(await sb.from("pantry_stock").insert(values));
+                get("stockFrozenOn").value = ""; get("stockPortionLabel").value = "";
                 get("stockName").value = ""; get("stockQty").value = "1"; get("stockUnit").value = ""; get("stockSize").value = ""; get("stockBestBefore").value = ""; get("stockLocation").value = "";
                 get("stockAddDialog").close();
                 try {
@@ -1750,6 +1903,7 @@
         await loadStock();
         await loadFrequent();
         showMessage("status", "Trip saved. Checked items were removed from the list and added to your pantry.");
+        if (stock.some(entry => !entry.storage_location && Number(entry.quantity) > 0)) await openPutAway();
     }
     get("checkoutForm").addEventListener("submit", event => {
         event.preventDefault();
@@ -1887,7 +2041,7 @@
                 empty.value = "";
                 select.append(empty);
                 for (const recipe of recipes) {
-                    const expiring = recipeExpiryMatches(recipe.ingredients);
+                    const expiring = recipeExpiryMatches(window.recipeQuantities.lines(recipe).join("\n"));
                     const label = expiring.length ? `${recipe.title} — use soon: ${expiring.map(entry => entry.name).join(", ")}` : recipe.title;
                     const option = $("option", "", label);
                     option.value = recipe.id;
@@ -1902,11 +2056,23 @@
                     select.append(option);
                 }
                 select.value = savedSlot?.recipe_id || "";
+                const servingsLabel = $("label", "meal-plan-portions", "Servings");
+                const servingsInput = $("input");
+                servingsInput.type = "number"; servingsInput.min = "0.01"; servingsInput.max = "1000"; servingsInput.step = "any";
+                servingsInput.dataset.planServings = select.dataset.planSlot;
+                const updateServings = () => {
+                    const recipe = recipes.find(row => row.id === select.value);
+                    servingsLabel.hidden = !recipe?.ingredient_rows?.length;
+                    servingsInput.value = savedSlot?.recipe_id === select.value ? (savedSlot.servings || recipe?.servings || "") : (recipe?.servings || "");
+                };
+                updateServings();
+                servingsInput.addEventListener("input", () => { mealPlanDirty = true; updateMealPlanActions(); });
+                servingsLabel.append(servingsInput);
                 const expiryHint = $("small", "meal-plan-expiry-hint");
                 expiryHint.id = `expiry-hint-${select.dataset.planSlot}`;
                 const updateExpiryHint = () => {
                     const recipe = recipes.find(row => row.id === select.value);
-                    const ingredients = recipe?.ingredients ?? (savedSlot?.recipe_id === select.value ? savedSlot.ingredients : "");
+                    const ingredients = recipe ? window.recipeQuantities.lines(recipe).join("\n") : (savedSlot?.recipe_id === select.value ? savedSlot.ingredients : "");
                     const matches = recipeExpiryMatches(ingredients);
                     expiryHint.textContent = matches.length
                         ? "Use soon: " + matches.map(entry => `${entry.name} — ${expiryStatus(entry)}`).join("; ")
@@ -1919,12 +2085,14 @@
                 select.addEventListener("change", () => {
                     mealPlanDirty = true;
                     showMessage("mealPlanStatus", "");
+                    updateServings();
                     updateExpiryHint();
                     updateMealPlanActions();
                 });
                 label.append(select);
                 label.append(expiryHint);
                 section.append(label);
+                section.append(servingsLabel);
             }
             container.append(section);
         }
@@ -1945,7 +2113,7 @@
         mealPlanWeek = mondayOf(new Date());
         get("mealPlanDialog").showModal();
         showMessage("mealPlanStatus", "");
-        recipes = assertResult(await sb.from("seshat_hub_recipes").select("id,title,ingredients")
+        recipes = assertResult(await sb.from("seshat_hub_recipes").select("*")
             .eq("user_id", user.id).eq("recipe_type", "food").order("title")) || [];
         await loadMealPlan();
     }
@@ -1962,8 +2130,11 @@
         for (const select of get("mealPlanDays").querySelectorAll("[data-plan-slot]")) {
             const recipe = recipes.find(row => row.id === select.value);
             const savedSlot = mealPlanData.slots?.[select.dataset.planSlot];
+            const servings = recipe?.ingredient_rows?.length
+                ? get("mealPlanDays").querySelector(`[data-plan-servings="${select.dataset.planSlot}"]`).valueAsNumber : null;
             if (recipe) slots[select.dataset.planSlot] = {
-                recipe_id: recipe.id, title: recipe.title, ingredients: recipe.ingredients || ""
+                recipe_id: recipe.id, title: recipe.title,
+                ingredients: window.recipeQuantities.lines(recipe, servings ?? recipe.servings).join("\n"), servings
             };
             else if (savedSlot?.recipe_id === select.value) slots[select.dataset.planSlot] = savedSlot;
         }
@@ -1974,8 +2145,8 @@
             }, {onConflict: "user_id,household_id,week_start"}));
             mealPlanData = {slots};
         } else {
-            const query = scopeQuery(sb.from("pantry_meal_plans").eq("user_id", dataOwner()).eq("week_start", mealPlanWeek));
-            assertResult(await query.delete());
+            const query = scopeQuery(sb.from("pantry_meal_plans").delete().eq("user_id", dataOwner()).eq("week_start", mealPlanWeek));
+            assertResult(await query);
             mealPlanData = {slots: {}};
         }
         mealPlanDirty = false;
@@ -2016,20 +2187,36 @@
     }
     function renderRecipe() {
         const recipe = recipes.find(row => row.id === get("recipeSelect").value);
-        renderIngredientLines(ingredientLines(recipe?.ingredients));
+        get("addRecipeItems").disabled = false;
+        if (!recipe) { renderIngredientLines([]); return; }
+        try {
+            renderIngredientLines(window.recipeQuantities.lines(recipe, recipe.ingredient_rows?.length ? get("recipeServings").valueAsNumber : recipe.servings));
+            showMessage("recipeStatus", "");
+        } catch (error) {
+            get("recipeIngredients").replaceChildren();
+            get("addRecipeItems").disabled = true;
+            showMessage("recipeStatus", error.message, true);
+        }
+    }
+    function resetRecipeServings() {
+        const recipe = recipes.find(row => row.id === get("recipeSelect").value);
+        get("recipeServingsLabel").hidden = !recipe?.ingredient_rows?.length;
+        get("recipeServings").value = recipe?.servings || "";
     }
     get("closeRecipe").addEventListener("click", () => get("recipeDialog").close());
-    get("recipeSelect").addEventListener("change", renderRecipe);
+    get("recipeSelect").addEventListener("change", () => { resetRecipeServings(); renderRecipe(); });
+    get("recipeServings").addEventListener("input", renderRecipe);
     function openRecipes(type) {
         return run(async () => {
-            recipes = assertResult(await sb.from("seshat_hub_recipes").select("id,title,ingredients").eq("user_id", user.id).eq("recipe_type", type).order("title")) || [];
+            recipes = assertResult(await sb.from("seshat_hub_recipes").select("*").eq("user_id", user.id).eq("recipe_type", type).order("title")) || [];
             get("recipeSelect").replaceChildren(...recipes.map(recipe => { const option = $("option", "", recipe.title); option.value = recipe.id; return option; }));
             recipeDialogMode = "recipe";
             get("recipeSelectLabel").hidden = false;
             get("recipeHeading").textContent = `Add from ${type} recipe`;
             get("addRecipeItems").textContent = "Add selected to list";
-            showMessage("recipeStatus", recipes.length ? "" : `No ${type} recipes found. Add one on the recipes page first.`);
+            resetRecipeServings();
             renderRecipe();
+            showMessage("recipeStatus", recipes.length ? "" : `No ${type} recipes found. Add one on the recipes page first.`);
             get("recipeDialog").showModal();
         });
     }
@@ -2066,6 +2253,9 @@
             return;
         }
         recipeDialogMode = "plan";
+        get("recipeServingsLabel").hidden = true;
+        get("addRecipeItems").disabled = false;
+        showMessage("recipeStatus", "");
         get("recipeSelectLabel").hidden = true;
         get("recipeHeading").textContent = "Review planned ingredients";
         get("addRecipeItems").textContent = "Add selected to list";

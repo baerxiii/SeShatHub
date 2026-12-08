@@ -10,7 +10,7 @@
     <link rel="icon" href="pantry-icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="pantry-apple-touch-icon.png">
     <title>SeShat Pantry</title>
-    <link rel="stylesheet" href="pantry.css?v=20261206j">
+    <link rel="stylesheet" href="pantry.css?v=20261208a">
 </head>
 <body>
 <header class="topbar">
@@ -77,10 +77,18 @@
                     <div class="stock-heading-actions">
                         <button id="addLowItems" class="secondary" type="button" hidden></button>
                         <button id="reviewRestock" class="secondary" type="button" aria-haspopup="dialog" hidden></button>
+                        <button id="openPutAway" class="secondary" type="button">Put groceries away</button>
                         <button id="openStockAdd" class="primary" type="button" aria-haspopup="dialog">＋ Add to pantry</button>
                     </div>
                 </div>
                 <p id="stockStatus" role="status" aria-live="polite"></p>
+                <div id="stockUndo" class="inventory-undo" hidden><span id="stockUndoLabel"></span> <button id="undoStock" class="secondary" type="button">Undo</button></div>
+                <label class="stock-search">Find anything at home <input id="stockSearch" type="search" placeholder="Search items, locations or portion labels"></label>
+                <section class="use-first" aria-labelledby="useFirstHeading">
+                    <div class="storage-picker-heading"><h2 id="useFirstHeading">Use-first shelf</h2><button id="useFirstRecipes" class="secondary" type="button">Find recipe ideas</button></div>
+                    <p class="hint">Positive-stock batches past or within three days of best-before, across all locations. Check condition before using; a date is not a food-safety assessment.</p>
+                    <div id="useFirstItems" class="use-first-items"></div>
+                </section>
                 <p id="restockUnavailable" class="hint" hidden>Restock targets require the Pantry restock targets migration in Supabase.</p>
                 <p class="hint">Enter a decimal such as 0.5 for a partly used item. Quantities, low-stock levels, targets and best-before dates save when you leave the field. Add separate entries for batches with different dates.</p>
                 <section class="storage-picker" aria-labelledby="storagePickerHeading">
@@ -92,7 +100,7 @@
                     <div id="storageShortcuts" class="storage-shortcuts" role="group" aria-label="Other storage views"></div>
                     <select id="stockLocationFilter" aria-label="Filter pantry by storage location" hidden></select>
                 </section>
-                <p class="hint">Summary counts cover all locations. Add low items and restock suggestions apply to the open storage location.</p>
+                <p class="hint">Summary counts cover all locations. Search looks across every location; low-stock and restock actions use the currently visible items.</p>
                 <div id="stockItems" class="stock-grid"></div>
             </section>
         </div>
@@ -137,12 +145,32 @@
         <label>Storage location (optional) <input id="stockLocation" list="stockLocationOptions" maxlength="80" placeholder="e.g. Pantry, Fridge, Freezer"></label>
         <datalist id="stockLocationOptions"></datalist>
         <label>Best-before date (optional) <input id="stockBestBefore" type="date"></label>
+        <div class="two-columns">
+            <label>Frozen on (optional) <input id="stockFrozenOn" type="date"></label>
+            <label>Portion / leftovers label <input id="stockPortionLabel" maxlength="120" placeholder="e.g. soup, 2 servings"></label>
+        </div>
         <p class="hint">Add a separate entry for each batch. Dated batches show a warning within 3 days; push reminders require notifications enabled in <a href="settings.html">Settings</a>.</p>
         <p id="stockAddStatus" role="status" aria-live="polite"></p>
         <button id="saveStock" class="primary" type="submit">Add to pantry <span aria-hidden="true">＋</span></button>
     </form>
 </dialog>
 
+<dialog id="putAwayDialog" aria-labelledby="putAwayHeading">
+    <form id="putAwayForm" class="dialog-body">
+        <div class="dialog-heading"><h2 id="putAwayHeading">Put groceries away</h2><button id="closePutAway" class="icon-button" type="button" aria-label="Close put-away review">×</button></div>
+        <p class="hint">Assign whole unassigned batches to a location. These totals may include older unassigned stock, not just your latest purchase. Leave a location blank to skip it. Up to 200 batches per review.</p>
+        <div id="putAwayItems" class="put-away-items"></div>
+        <p id="putAwayStatus" role="status" aria-live="polite"></p>
+        <button id="savePutAway" class="primary" type="submit">Save locations</button>
+    </form>
+</dialog>
+<dialog id="useFirstDialog" aria-labelledby="useFirstRecipeHeading">
+    <div class="dialog-body">
+        <div class="dialog-heading"><h2 id="useFirstRecipeHeading">Use-first recipe ideas</h2><button id="closeUseFirst" class="icon-button" type="button" aria-label="Close recipe ideas">×</button></div>
+        <p class="hint">Matches are based on ingredient names, not an assessment of food safety or quantities. Nothing is added automatically.</p>
+        <p id="useFirstStatus" role="status"></p><div id="useFirstRecipeItems"></div>
+    </div>
+</dialog>
 <dialog id="restockDialog" aria-labelledby="restockHeading">
     <form id="restockForm" class="dialog-body">
         <div class="dialog-heading"><h2 id="restockHeading">Review restock suggestions</h2><button id="closeRestock" class="icon-button" type="button" aria-label="Close restock suggestions">×</button></div>
@@ -272,6 +300,7 @@
     <div class="dialog-body">
         <div class="dialog-heading"><h2 id="recipeHeading">Add from recipe</h2><button id="closeRecipe" class="icon-button" type="button" aria-label="Close recipes">×</button></div>
         <label id="recipeSelectLabel">Recipe <select id="recipeSelect"></select></label>
+        <label id="recipeServingsLabel" hidden>Servings to prepare <input id="recipeServings" type="number" min="0.01" max="1000" step="any"></label>
         <div id="recipeIngredients"></div>
         <p class="hint">Ingredients that match something in your house pantry are unchecked. One ingredient per line is added to your list.</p>
         <p id="recipeStatus" role="status" aria-live="polite"></p>
@@ -318,6 +347,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" onerror="this.onerror=null;this.src='./_offline/supabase-js-v2.js'"></script>
 <script src="seshat-core.js"></script>
 <script src="pantry-pricing.js?v=20261205h"></script>
-<script src="pantry.js?v=20261206j"></script>
+<script src="recipe-quantities.js?v=20261208a"></script>
+<script src="pantry.js?v=20261208a"></script>
 </body>
 </html>
