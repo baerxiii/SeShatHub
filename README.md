@@ -67,6 +67,9 @@ shared plans. Use **Review ingredients for shopping list** to select the
 planned recipe ingredients to add to your current list. Recipe details are
 saved with the plan so planned meals remain readable if a recipe is later
 changed or removed.
+Recipes that use pantry items past or within three days of their best-before
+date are marked in the recipe picker; selecting one shows which items match.
+This is a suggestion only and does not change the plan or shopping list.
 
 Pantry caches the app shell and each opened personal or household list on this
 device. While offline, you can view the last saved list, add items, and check

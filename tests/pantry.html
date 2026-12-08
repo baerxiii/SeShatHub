@@ -211,11 +211,18 @@ async function run() {
     syncedOfflineItem.querySelector('[aria-label="Remove Offline apples"]').click();
     await wait(() => !win.rows.pantry_items.some(item => item.name === "Offline apples"),"remove offline test item");
     const riceCountBeforeMealPlan = win.rows.pantry_items.filter(item => item.name === "Rice").length;
+    const soonDate = new win.Date();
+    soonDate.setDate(soonDate.getDate() + 2);
+    win.rows.pantry_stock[0].best_before = `${soonDate.getFullYear()}-${String(soonDate.getMonth() + 1).padStart(2, "0")}-${String(soonDate.getDate()).padStart(2, "0")}`;
+    get("refreshWorkspace").click();
+    await wait(() => get("stockExpiryCount").textContent === "1","expiring stock loaded for meal suggestions");
     get("mealPlanButton").click();
     await wait(() => get("mealPlanDialog").open && get("mealPlanDays").querySelectorAll("[data-plan-slot]").length === 21,"weekly meal planner opens");
+    check(get("mealPlanDays").querySelector('[data-plan-slot="mon_dinner"] option[value="food-1"]').textContent.includes("use soon: Rice"),"recipes matching near-date stock are highlighted");
     const dinner = get("mealPlanDays").querySelector('[data-plan-slot="mon_dinner"]');
     dinner.value = "food-1";
     dinner.dispatchEvent(new win.Event("change"));
+    check(get("mealPlanDays").querySelector('[data-plan-slot="mon_dinner"]').parentElement.textContent.includes("Use soon: Rice"),"selected recipe explains which stock is near date");
     get("saveMealPlan").click();
     await wait(() => win.rows.pantry_meal_plans.length === 1 && get("mealPlanStatus").textContent.includes("saved"),"weekly plan saved");
     check(win.rows.pantry_meal_plans[0].slots.mon_dinner.title === "Dinner","selected recipe saved in its meal slot");
@@ -228,6 +235,19 @@ async function run() {
     check(win.rows.pantry_items.filter(item => item.name === "Rice").length === riceCountBeforeMealPlan
         && win.rows.pantry_items.some(item => item.name === "Tomatoes"),"only selected planned ingredients are added");
     get("closeMealPlan").click();
+    const laterDate = new win.Date();
+    laterDate.setDate(laterDate.getDate() + 4);
+    win.rows.pantry_stock[0].best_before = `${laterDate.getFullYear()}-${String(laterDate.getMonth() + 1).padStart(2, "0")}-${String(laterDate.getDate()).padStart(2, "0")}`;
+    get("refreshWorkspace").click();
+    await wait(() => get("stockExpiryCount").textContent === "0","stock outside expiry suggestion window");
+    get("mealPlanButton").click();
+    await wait(() => get("mealPlanDialog").open
+        && get("mealPlanDays").querySelector('[data-plan-slot="mon_dinner"] option[value="food-1"]')?.textContent === "Dinner","reopen meal plan without near-date stock");
+    check(!get("mealPlanDays").querySelector('[data-plan-slot="mon_dinner"] option[value="food-1"]').textContent.includes("use soon"),"stock more than three days away is not highlighted");
+    get("closeMealPlan").click();
+    win.rows.pantry_stock[0].best_before = null;
+    get("refreshWorkspace").click();
+    await wait(() => get("stockExpiryCount").textContent === "0","remove expiry test date");
     win.rows.pantry_items = win.rows.pantry_items.filter(item => item.name !== "Tomatoes");
     get("refreshWorkspace").click();
     await wait(() => !get("neededItems").textContent.includes("Tomatoes"),"remove planned ingredient test data");

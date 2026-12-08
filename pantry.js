@@ -1828,23 +1828,43 @@
                 empty.value = "";
                 select.append(empty);
                 for (const recipe of recipes) {
-                    const option = $("option", "", recipe.title);
+                    const expiring = recipeExpiryMatches(recipe.ingredients);
+                    const label = expiring.length ? `${recipe.title} — use soon: ${expiring.map(entry => entry.name).join(", ")}` : recipe.title;
+                    const option = $("option", "", label);
                     option.value = recipe.id;
                     select.append(option);
                 }
                 const savedSlot = mealPlanData.slots?.[select.dataset.planSlot];
                 if (savedSlot?.recipe_id && !recipes.some(recipe => recipe.id === savedSlot.recipe_id)) {
-                    const option = $("option", "", `${savedSlot.title} (saved plan)`);
+                    const expiring = recipeExpiryMatches(savedSlot.ingredients);
+                    const label = expiring.length ? `${savedSlot.title} (saved plan) — use soon: ${expiring.map(entry => entry.name).join(", ")}` : `${savedSlot.title} (saved plan)`;
+                    const option = $("option", "", label);
                     option.value = savedSlot.recipe_id;
                     select.append(option);
                 }
                 select.value = savedSlot?.recipe_id || "";
+                const expiryHint = $("small", "meal-plan-expiry-hint");
+                expiryHint.id = `expiry-hint-${select.dataset.planSlot}`;
+                const updateExpiryHint = () => {
+                    const recipe = recipes.find(row => row.id === select.value);
+                    const ingredients = recipe?.ingredients ?? (savedSlot?.recipe_id === select.value ? savedSlot.ingredients : "");
+                    const matches = recipeExpiryMatches(ingredients);
+                    expiryHint.textContent = matches.length
+                        ? "Use soon: " + matches.map(entry => `${entry.name} — ${expiryStatus(entry)}`).join("; ")
+                        : "";
+                    expiryHint.hidden = !matches.length;
+                    if (matches.length) select.setAttribute("aria-describedby", expiryHint.id);
+                    else select.removeAttribute("aria-describedby");
+                };
+                updateExpiryHint();
                 select.addEventListener("change", () => {
                     mealPlanDirty = true;
                     showMessage("mealPlanStatus", "");
+                    updateExpiryHint();
                     updateMealPlanActions();
                 });
                 label.append(select);
+                label.append(expiryHint);
                 section.append(label);
             }
             container.append(section);
@@ -1905,6 +1925,19 @@
     }
     function ingredientLines(text) {
         return String(text || "").split(/\r?\n/).map(line => line.replace(/^\s*(?:[-*•]|\[.?\])\s*/, "").trim()).filter(Boolean);
+    }
+    function recipeExpiryMatches(text) {
+        const lines = ingredientLines(text).map(line => line.toLowerCase());
+        const matches = new Map();
+        for (const entry of stock) {
+            const name = String(entry.name || "").trim();
+            const status = expiryStatus(entry);
+            if (!name || !status || !lines.some(line => line.includes(name.toLowerCase()))) continue;
+            const key = name.toLowerCase();
+            const previous = matches.get(key);
+            if (!previous || entry.best_before < previous.best_before) matches.set(key, entry);
+        }
+        return [...matches.values()];
     }
     const haveAtHome = line => {
         const lower = line.toLowerCase();
