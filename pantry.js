@@ -7,7 +7,7 @@
         get("status").classList.add("status-error");
         get("openDrawer").disabled = true;
         get("historyButton").disabled = true;
-        get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; get("stockButton").disabled = true; get("householdButton").disabled = true;
+        get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; get("stockButton").disabled = true; get("householdButton").disabled = true; get("mealPlanButton").disabled = true;
         return;
     }
     const bucket = sb.storage.from("pantry-receipts");
@@ -42,7 +42,7 @@
         const status = get("offlineStatus");
         const connected = navigator.onLine && !offlineMode;
         get("stockButton").disabled = !connected;
-        ["historyButton", "pricesButton", "spendingButton", "regionButton", "householdButton",
+        ["historyButton", "pricesButton", "spendingButton", "regionButton", "householdButton", "mealPlanButton",
             "openItemDetails", "openRecipe", "openHouseholdRecipe", "moveList", "deleteList",
             "openStockAdd", "addLowItems", "reviewRestock"].forEach(id => { get(id).disabled = !connected; });
         get("newListForm").querySelectorAll("input,button").forEach(control => { control.disabled = !connected; });
@@ -61,6 +61,7 @@
     function setOfflineMode(value) {
         offlineMode = value;
         renderOfflineStatus();
+        updateMealPlanActions();
         if (user) renderItems();
         if (location.hash === "#stock") renderStock();
     }
@@ -1783,7 +1784,125 @@
         get("spendingDialog").showModal();
         renderSpending();
     }));
-    let recipes = [];
+    let recipes = [], mealPlanWeek = "", mealPlanData = {slots: {}}, mealPlanDirty = false, recipeDialogMode = "recipe";
+    const mealDays = [
+        ["mon", "Monday"], ["tue", "Tuesday"], ["wed", "Wednesday"], ["thu", "Thursday"],
+        ["fri", "Friday"], ["sat", "Saturday"], ["sun", "Sunday"]
+    ];
+    const mealTypes = [["breakfast", "Breakfast"], ["lunch", "Lunch"], ["dinner", "Dinner"]];
+    function dateKey(date) {
+        return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    }
+    function mondayOf(date) {
+        const monday = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12);
+        monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+        return dateKey(monday);
+    }
+    function mealPlanDate(offset) {
+        const date = new Date(`${mealPlanWeek}T12:00:00`);
+        date.setDate(date.getDate() + offset);
+        return date;
+    }
+    function updateMealPlanActions() {
+        get("addPlannedIngredients").disabled = !activeId || !navigator.onLine || offlineMode || mealPlanDirty
+            || !Object.values(mealPlanData.slots || {}).some(slot => slot?.ingredients);
+        get("saveMealPlan").disabled = !navigator.onLine || offlineMode || !mealPlanDirty;
+    }
+    function renderMealPlan() {
+        const monday = mealPlanDate(0), sunday = mealPlanDate(6);
+        const dateFormat = {month: "short", day: "numeric"};
+        get("mealPlanWeek").textContent = `${monday.toLocaleDateString(undefined, dateFormat)} – ${sunday.toLocaleDateString(undefined, {...dateFormat, year: "numeric"})}`;
+        const container = get("mealPlanDays");
+        container.replaceChildren();
+        for (let dayIndex = 0; dayIndex < mealDays.length; dayIndex++) {
+            const [dayKey, dayName] = mealDays[dayIndex];
+            const section = $("section", "meal-plan-day");
+            const heading = $("h3", "", `${dayName}, ${mealPlanDate(dayIndex).toLocaleDateString(undefined, dateFormat)}`);
+            section.append(heading);
+            for (const [mealKey, mealName] of mealTypes) {
+                const label = $("label", "meal-plan-slot");
+                label.append(document.createTextNode(mealName));
+                const select = $("select");
+                select.dataset.planSlot = `${dayKey}_${mealKey}`;
+                const empty = $("option", "", "Choose a recipe");
+                empty.value = "";
+                select.append(empty);
+                for (const recipe of recipes) {
+                    const option = $("option", "", recipe.title);
+                    option.value = recipe.id;
+                    select.append(option);
+                }
+                const savedSlot = mealPlanData.slots?.[select.dataset.planSlot];
+                if (savedSlot?.recipe_id && !recipes.some(recipe => recipe.id === savedSlot.recipe_id)) {
+                    const option = $("option", "", `${savedSlot.title} (saved plan)`);
+                    option.value = savedSlot.recipe_id;
+                    select.append(option);
+                }
+                select.value = savedSlot?.recipe_id || "";
+                select.addEventListener("change", () => {
+                    mealPlanDirty = true;
+                    showMessage("mealPlanStatus", "");
+                    updateMealPlanActions();
+                });
+                label.append(select);
+                section.append(label);
+            }
+            container.append(section);
+        }
+        if (!recipes.length) showMessage("mealPlanStatus", "No food recipes found. Add recipes on the Food Recipes page first.");
+        updateMealPlanActions();
+    }
+    async function loadMealPlan() {
+        const result = await scopeQuery(sb.from("pantry_meal_plans").select("*")
+            .eq("user_id", dataOwner()).eq("week_start", mealPlanWeek));
+        const rows = assertResult(result) || [];
+        mealPlanData = rows[0] || {slots: {}};
+        mealPlanDirty = false;
+        renderMealPlan();
+    }
+    async function openMealPlan() {
+        if (!user) throw new Error("Sign in to use meal planning.");
+        if (!navigator.onLine || offlineMode) throw new Error("Meal planning needs an internet connection.");
+        mealPlanWeek = mondayOf(new Date());
+        get("mealPlanDialog").showModal();
+        showMessage("mealPlanStatus", "");
+        recipes = assertResult(await sb.from("seshat_hub_recipes").select("id,title,ingredients")
+            .eq("user_id", user.id).eq("recipe_type", "food").order("title")) || [];
+        await loadMealPlan();
+    }
+    async function changeMealWeek(amount) {
+        if (mealPlanDirty && !confirm("Discard unsaved meal plan changes?")) return;
+        const next = new Date(`${mealPlanWeek}T12:00:00`);
+        next.setDate(next.getDate() + amount * 7);
+        mealPlanWeek = dateKey(next);
+        showMessage("mealPlanStatus", "");
+        await loadMealPlan();
+    }
+    async function saveMealPlan() {
+        const slots = {};
+        for (const select of get("mealPlanDays").querySelectorAll("[data-plan-slot]")) {
+            const recipe = recipes.find(row => row.id === select.value);
+            const savedSlot = mealPlanData.slots?.[select.dataset.planSlot];
+            if (recipe) slots[select.dataset.planSlot] = {
+                recipe_id: recipe.id, title: recipe.title, ingredients: recipe.ingredients || ""
+            };
+            else if (savedSlot?.recipe_id === select.value) slots[select.dataset.planSlot] = savedSlot;
+        }
+        if (Object.keys(slots).length) {
+            assertResult(await sb.from("pantry_meal_plans").upsert({
+                user_id: dataOwner(), household_id: shared ? household.id : null,
+                week_start: mealPlanWeek, slots, updated_at: new Date().toISOString()
+            }, {onConflict: "user_id,household_id,week_start"}));
+            mealPlanData = {slots};
+        } else {
+            const query = scopeQuery(sb.from("pantry_meal_plans").eq("user_id", dataOwner()).eq("week_start", mealPlanWeek));
+            assertResult(await query.delete());
+            mealPlanData = {slots: {}};
+        }
+        mealPlanDirty = false;
+        renderMealPlan();
+        showMessage("mealPlanStatus", "Meal plan saved.");
+    }
     function ingredientLines(text) {
         return String(text || "").split(/\r?\n/).map(line => line.replace(/^\s*(?:[-*•]|\[.?\])\s*/, "").trim()).filter(Boolean);
     }
@@ -1791,11 +1910,10 @@
         const lower = line.toLowerCase();
         return stock.some(entry => Number(entry.quantity) > 0 && lower.includes(entry.name.trim().toLowerCase()));
     };
-    function renderRecipe() {
+    function renderIngredientLines(lines) {
         const box = get("recipeIngredients");
         box.replaceChildren();
-        const recipe = recipes.find(row => row.id === get("recipeSelect").value);
-        for (const line of ingredientLines(recipe?.ingredients)) {
+        for (const line of lines) {
             const label = $("label", "recipe-line");
             const box1 = $("input"); box1.type = "checkbox"; box1.value = line; box1.checked = !haveAtHome(line);
             label.append(box1, document.createTextNode(" " + line));
@@ -1804,13 +1922,20 @@
         }
         if (!box.childElementCount) box.append($("p", "muted", "This recipe has no ingredients listed."));
     }
+    function renderRecipe() {
+        const recipe = recipes.find(row => row.id === get("recipeSelect").value);
+        renderIngredientLines(ingredientLines(recipe?.ingredients));
+    }
     get("closeRecipe").addEventListener("click", () => get("recipeDialog").close());
     get("recipeSelect").addEventListener("change", renderRecipe);
     function openRecipes(type) {
         return run(async () => {
             recipes = assertResult(await sb.from("seshat_hub_recipes").select("id,title,ingredients").eq("user_id", user.id).eq("recipe_type", type).order("title")) || [];
             get("recipeSelect").replaceChildren(...recipes.map(recipe => { const option = $("option", "", recipe.title); option.value = recipe.id; return option; }));
+            recipeDialogMode = "recipe";
+            get("recipeSelectLabel").hidden = false;
             get("recipeHeading").textContent = `Add from ${type} recipe`;
+            get("addRecipeItems").textContent = "Add selected to list";
             showMessage("recipeStatus", recipes.length ? "" : `No ${type} recipes found. Add one on the recipes page first.`);
             renderRecipe();
             get("recipeDialog").showModal();
@@ -1818,16 +1943,43 @@
     }
     get("openRecipe").addEventListener("click", () => openRecipes("food"));
     get("openHouseholdRecipe").addEventListener("click", () => openRecipes("household"));
-    get("addRecipeItems").addEventListener("click", () => run(async () => {
-        const lines = [...get("recipeIngredients").querySelectorAll("input:checked")].map(input => input.value.slice(0, 200));
-        if (!lines.length) throw new Error("Select at least one ingredient.");
-        const existing = new Set(items.filter(item => !item.checked).map(item => item.name.trim().toLowerCase()));
-        const fresh = lines.filter(line => !existing.has(line.toLowerCase()));
-        if (fresh.length) assertResult(await sb.from("pantry_items").insert(fresh.map(name => ({user_id: dataOwner(), list_id: activeId, name, ...itemDefaults(name)}))));
-        await loadItems();
-        get("recipeDialog").close();
-        showMessage("status", `Added ${fresh.length} ingredient${fresh.length === 1 ? "" : "s"} to ${activeList().name}.`);
-    }, "recipeStatus"));
+    get("addRecipeItems").addEventListener("click", () => {
+        const mode = recipeDialogMode;
+        run(async () => {
+            const lines = [...new Set([...get("recipeIngredients").querySelectorAll("input:checked")].map(input => input.value.slice(0, 200)))];
+            if (!lines.length) throw new Error("Select at least one ingredient.");
+            const existing = new Set(items.filter(item => mode === "plan" || !item.checked).map(item => item.name.trim().toLowerCase()));
+            const fresh = lines.filter(line => !existing.has(line.toLowerCase()));
+            if (fresh.length) assertResult(await sb.from("pantry_items").insert(fresh.map(name => ({user_id: dataOwner(), list_id: activeId, name, ...itemDefaults(name)}))));
+            await loadItems();
+            get("recipeDialog").close();
+            if (mode === "plan") showMessage("mealPlanStatus", `Added ${fresh.length} ingredient${fresh.length === 1 ? "" : "s"} to ${activeList().name}.`);
+            else showMessage("status", `Added ${fresh.length} ingredient${fresh.length === 1 ? "" : "s"} to ${activeList().name}.`);
+        }, mode === "plan" ? "mealPlanStatus" : "recipeStatus");
+    });
+    get("mealPlanButton").addEventListener("click", () => run(openMealPlan, "mealPlanStatus"));
+    get("closeMealPlan").addEventListener("click", () => {
+        if (!mealPlanDirty || confirm("Discard unsaved meal plan changes?")) get("mealPlanDialog").close();
+    });
+    get("mealPlanDialog").addEventListener("cancel", event => {
+        if (mealPlanDirty && !confirm("Discard unsaved meal plan changes?")) event.preventDefault();
+    });
+    get("previousMealWeek").addEventListener("click", () => run(() => changeMealWeek(-1), "mealPlanStatus"));
+    get("nextMealWeek").addEventListener("click", () => run(() => changeMealWeek(1), "mealPlanStatus"));
+    get("saveMealPlan").addEventListener("click", () => run(saveMealPlan, "mealPlanStatus"));
+    get("addPlannedIngredients").addEventListener("click", () => {
+        const lines = [...new Set(Object.values(mealPlanData.slots || {}).flatMap(slot => ingredientLines(slot?.ingredients)))];
+        if (!activeId) {
+            showMessage("mealPlanStatus", "Create or select a shopping list before adding planned ingredients.", true);
+            return;
+        }
+        recipeDialogMode = "plan";
+        get("recipeSelectLabel").hidden = true;
+        get("recipeHeading").textContent = "Review planned ingredients";
+        get("addRecipeItems").textContent = "Add selected to list";
+        renderIngredientLines(lines);
+        get("recipeDialog").showModal();
+    });
     let priceRows = [];
     const svgEl = (tag, attrs, text) => {
         const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -1932,7 +2084,7 @@
             setOfflineMode(true);
         }
         user ||= result.data?.user;
-        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; get("stockButton").disabled = true; get("householdButton").disabled = true; renderPage(); return; }
+        if (!user) { get("signedOut").hidden = false; get("openDrawer").disabled = true; get("historyButton").disabled = true; get("pricesButton").disabled = true; get("spendingButton").disabled = true; get("regionButton").disabled = true; get("stockButton").disabled = true; get("householdButton").disabled = true; get("mealPlanButton").disabled = true; renderPage(); return; }
         await loadHousehold();
         const request = new URL(location.href);
         const linkedScope = request.searchParams.get("workspace") === "personal" ? "personal"

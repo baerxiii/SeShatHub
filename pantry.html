@@ -10,7 +10,7 @@
     <link rel="icon" href="pantry-icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="pantry-apple-touch-icon.png">
     <title>SeShat Pantry</title>
-    <link rel="stylesheet" href="pantry.css?v=20261206g">
+    <link rel="stylesheet" href="pantry.css?v=20261206h">
 </head>
 <body>
 <header class="topbar">
@@ -23,6 +23,7 @@
     <button id="pricesButton" class="secondary" type="button">Prices</button>
     <button id="spendingButton" class="secondary" type="button">Spending</button>
     <button id="historyButton" class="secondary" type="button">History</button>
+    <button id="mealPlanButton" class="secondary" type="button" aria-haspopup="dialog">Meal plan</button>
     <button id="regionButton" class="secondary" type="button" aria-haspopup="dialog">📍 Set region</button>
 </nav>
 
@@ -264,11 +265,28 @@
 <dialog id="recipeDialog" aria-labelledby="recipeHeading">
     <div class="dialog-body">
         <div class="dialog-heading"><h2 id="recipeHeading">Add from recipe</h2><button id="closeRecipe" class="icon-button" type="button" aria-label="Close recipes">×</button></div>
-        <label>Recipe <select id="recipeSelect"></select></label>
+        <label id="recipeSelectLabel">Recipe <select id="recipeSelect"></select></label>
         <div id="recipeIngredients"></div>
         <p class="hint">Ingredients that match something in your house pantry are unchecked. One ingredient per line is added to your list.</p>
         <p id="recipeStatus" role="status" aria-live="polite"></p>
         <button id="addRecipeItems" class="primary" type="button">Add selected to list</button>
+    </div>
+</dialog>
+<dialog id="mealPlanDialog" aria-labelledby="mealPlanHeading">
+    <div class="dialog-body meal-plan-body">
+        <div class="dialog-heading"><h2 id="mealPlanHeading">Weekly meal plan</h2><button id="closeMealPlan" class="icon-button" type="button" aria-label="Close meal plan">×</button></div>
+        <div class="meal-plan-week">
+            <button id="previousMealWeek" class="secondary" type="button" aria-label="Previous week">←</button>
+            <strong id="mealPlanWeek"></strong>
+            <button id="nextMealWeek" class="secondary" type="button" aria-label="Next week">→</button>
+        </div>
+        <p class="hint">Choose a saved food recipe for each meal. Your personal plan or household plan follows the workspace selected in Pantry.</p>
+        <p id="mealPlanStatus" role="status" aria-live="polite"></p>
+        <div id="mealPlanDays" class="meal-plan-days"></div>
+        <div class="meal-plan-actions">
+            <button id="addPlannedIngredients" class="secondary" type="button" disabled>Review ingredients for shopping list</button>
+            <button id="saveMealPlan" class="primary" type="button">Save week</button>
+        </div>
     </div>
 </dialog>
 <dialog id="spendingDialog" aria-labelledby="spendingHeading">
@@ -294,6 +312,6 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" onerror="this.onerror=null;this.src='./_offline/supabase-js-v2.js'"></script>
 <script src="seshat-core.js"></script>
 <script src="pantry-pricing.js?v=20261205h"></script>
-<script src="pantry.js?v=20261206g"></script>
+<script src="pantry.js?v=20261206h"></script>
 </body>
 </html>

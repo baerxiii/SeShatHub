@@ -44,7 +44,7 @@ async function run() {
                 {id:"home-1",user_id:"user",recipe_type:"household",title:"Cleaner",ingredients:"Vinegar\nSoap"},
                 {id:"home-other",user_id:"other",recipe_type:"household",title:"Private",ingredients:"Other"}
             ],
-            pantry_trips: [], pantry_trip_items: [], pantry_price_memory: [], pantry_deposit_overrides: [], pantry_restock_targets: []
+            pantry_trips: [], pantry_trip_items: [], pantry_price_memory: [], pantry_deposit_overrides: [], pantry_restock_targets: [], pantry_meal_plans: []
         };
         window.objects = {};
         window.calls = [];
@@ -110,6 +110,8 @@ async function run() {
                                 ? rows.find(row => row.id === value.id)
                                 : table === "pantry_restock_targets"
                                 ? rows.find(row => row.user_id === value.user_id && (row.household_id ?? null) === (value.household_id ?? null) && row.name_key === value.name_key && row.unit_key === value.unit_key && row.barcode === value.barcode)
+                                : table === "pantry_meal_plans"
+                                ? rows.find(row => row.user_id === value.user_id && (row.household_id ?? null) === (value.household_id ?? null) && row.week_start === value.week_start)
                                 : rows.find(row => row.user_id === value.user_id && row.region === value.region && row.name_key === value.name_key);
                             if (prior) Object.assign(prior,value); else rows.push({...value});
                         }
@@ -208,6 +210,27 @@ async function run() {
     const syncedOfflineItem = [...doc.querySelectorAll(".item")].find(row => row.querySelector(".item-name").textContent.includes("Offline apples"));
     syncedOfflineItem.querySelector('[aria-label="Remove Offline apples"]').click();
     await wait(() => !win.rows.pantry_items.some(item => item.name === "Offline apples"),"remove offline test item");
+    const riceCountBeforeMealPlan = win.rows.pantry_items.filter(item => item.name === "Rice").length;
+    get("mealPlanButton").click();
+    await wait(() => get("mealPlanDialog").open && get("mealPlanDays").querySelectorAll("[data-plan-slot]").length === 21,"weekly meal planner opens");
+    const dinner = get("mealPlanDays").querySelector('[data-plan-slot="mon_dinner"]');
+    dinner.value = "food-1";
+    dinner.dispatchEvent(new win.Event("change"));
+    get("saveMealPlan").click();
+    await wait(() => win.rows.pantry_meal_plans.length === 1 && get("mealPlanStatus").textContent.includes("saved"),"weekly plan saved");
+    check(win.rows.pantry_meal_plans[0].slots.mon_dinner.title === "Dinner","selected recipe saved in its meal slot");
+    get("addPlannedIngredients").click();
+    check(get("recipeDialog").open && get("recipeHeading").textContent.includes("planned ingredients"),"planned ingredients open for review");
+    const plannedIngredients = [...get("recipeIngredients").querySelectorAll("input")];
+    check(plannedIngredients.length === 2 && !plannedIngredients[0].checked && plannedIngredients[1].checked,"ingredients on hand are unchecked for list review");
+    get("addRecipeItems").click();
+    await wait(() => get("mealPlanStatus").textContent.includes("Added 1 ingredient"),"planned ingredient added to list");
+    check(win.rows.pantry_items.filter(item => item.name === "Rice").length === riceCountBeforeMealPlan
+        && win.rows.pantry_items.some(item => item.name === "Tomatoes"),"only selected planned ingredients are added");
+    get("closeMealPlan").click();
+    win.rows.pantry_items = win.rows.pantry_items.filter(item => item.name !== "Tomatoes");
+    get("refreshWorkspace").click();
+    await wait(() => !get("neededItems").textContent.includes("Tomatoes"),"remove planned ingredient test data");
     get("neededItems").querySelector('[aria-label="Change photo or emoji for Milk"]').click();
     get("appearanceBarcode").value = "123";
     get("lookupBarcode").click();

@@ -58,6 +58,16 @@ are omitted rather than changed. Review, edit, or deselect quantities before
 adding them. Existing low-stock thresholds and the **Add low items** action
 remain independent.
 
+For weekly meal planning, apply
+`supabase/migrations/20261206050000_pantry_meal_plans.sql` after the household
+migration. Open **Meal plan** to assign saved food recipes to
+breakfast, lunch, and dinner for each day. Plans are saved separately for
+your personal pantry and household workspace; household members can edit
+shared plans. Use **Review ingredients for shopping list** to select the
+planned recipe ingredients to add to your current list. Recipe details are
+saved with the plan so planned meals remain readable if a recipe is later
+changed or removed.
+
 Pantry caches the app shell and each opened personal or household list on this
 device. While offline, you can view the last saved list, add items, and check
 items in or out of the cart; those changes are kept locally and synced when
