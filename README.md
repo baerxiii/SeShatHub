@@ -1,6 +1,24 @@
 # SeShatHub
 The terminal hub for the SeShat Suite of apps.
 
+## SeShat Habits
+
+Apply `supabase/migrations/20261214000000_habit_definitions.sql` in the
+Supabase SQL Editor to enable habit settings and dashboard insights. This
+uses the existing `habit_logs` table and keeps existing entries intact.
+Sign in on the Hub, then open Habits to log an amount, edit or remove a
+day's entries, and view the seven days ending on the selected local date.
+Entries added to another day are recorded at noon local time.
+
+Create custom habits with units and quick-add amounts, and set optional
+daily minimum goals or maximum limits on any habit. Archive custom habits
+to hide them while retaining their history; restore them from the archived
+list. Habit units cannot be changed after creation, so historical amounts
+stay meaningful; built-in names also remain fixed for the Hub's quick-log
+cards. The dashboard shows today's goal status, the most recent entry in
+the last seven days, and seven-day water totals and daily averages. A
+maximum is shown as within limit until it is exceeded.
+
 ## SeShat Pantry
 
 Open `pantry.html` and use your browser's install or **Add to Home Screen**
