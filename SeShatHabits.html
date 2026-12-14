@@ -6,10 +6,12 @@
 <title>SeShat Habits</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="habits-common.js"></script>
+<script src="soda-common.js"></script>
 <style>
     * { box-sizing: border-box; }
-    body { margin: 0; background: #101827; color: #e5edf8; font: 16px/1.5 Arial, sans-serif; }
-    main { max-width: 1100px; margin: auto; padding: 24px; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: radial-gradient(ellipse at top, #25345a 0, #101827 50%); color: #e5edf8; font: 16px/1.5 Arial, sans-serif; }
+    main { max-width: 1200px; margin: auto; padding: 24px; }
     a { color: #7dd3fc; }
     h1 { margin-bottom: 4px; }
     h2, h3 { margin-top: 0; }
@@ -18,6 +20,10 @@
     .toolbar { justify-content: space-between; margin: 24px 0; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
     .card, .panel { background: #1d293b; border: 1px solid #35445a; border-radius: 16px; padding: 20px; }
+    .card { border-top: 3px solid #38bdf8; box-shadow: 0 12px 30px #0002; }
+    .card:nth-child(4n+2) { border-top-color: #c084fc; }
+    .card:nth-child(4n+3) { border-top-color: #2dd4bf; }
+    .card:nth-child(4n+4) { border-top-color: #fbbf24; }
     .panel { margin-top: 20px; }
     .count { font-size: 2rem; font-weight: bold; margin: 8px 0; }
     button, input, select { font: inherit; border-radius: 8px; padding: 8px 10px; }
@@ -34,6 +40,22 @@
     .trend { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin-top: 10px; }
     .trend div { background: #243a52; border-radius: 6px; padding: 6px 2px; text-align: center; font-size: .75rem; overflow-wrap: anywhere; }
     .trend strong { display: block; color: #bae6fd; }
+    .soda-panel { background: linear-gradient(135deg, #263050, #1d293b 65%); border-color: #665a86; }
+    .section-heading { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+    .eyebrow { color: #d8b4fe; font-size: .8rem; letter-spacing: .12em; font-weight: bold; text-transform: uppercase; }
+    .soda-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 16px 0; }
+    .metric { background: #111d31; border-radius: 12px; padding: 12px; }
+    .metric strong { display: block; font-size: 1.25rem; color: #e9d5ff; }
+    .metric small { color: #b6c5d8; }
+    .progress { height: 9px; background: #111d31; border-radius: 9px; overflow: hidden; }
+    .progress span { display: block; height: 100%; background: #c084fc; }
+    .bar-chart { display: flex; align-items: end; gap: 3px; height: 85px; margin: 12px 0; }
+    .bar-chart span { flex: 1; min-width: 2px; background: #a78bfa; border-radius: 4px 4px 0 0; }
+    .amount-buttons { margin: 8px 0 14px; }
+    .soda-history form { align-items: end; }
+    .soda-history label { min-width: 100px; flex: 1; }
+    .soda-history input { width: 100%; }
+    .badge { display: inline-block; background: #543c79; color: #f3e8ff; border-radius: 999px; padding: 3px 10px; font-size: .8rem; }
 </style>
 </head>
 <body>
@@ -46,6 +68,36 @@
         <label>Viewing day <input type="date" id="selectedDate"></label>
         <button type="button" class="secondary" id="today">Today</button>
     </div>
+    <section class="panel soda-panel" aria-labelledby="soda-heading">
+        <div class="section-heading"><div><div class="eyebrow">Drinks tracker</div><h2 id="soda-heading">Soda &amp; more</h2></div><span class="badge">12 oz = 1 serving</span></div>
+        <p class="muted">Log soda or energy drinks for the selected day. Sugar and caffeine are optional; use the label for your drink.</p>
+        <div id="sodaStatus" class="status" role="status" aria-live="polite"></div>
+        <div id="sodaSummary" class="soda-summary"></div>
+        <div id="sodaLimitProgress"></div>
+        <form id="sodaForm">
+            <div class="form-grid">
+                <label>Drink type <select id="sodaType"><option>Cola</option><option>Diet cola</option><option>Lemon-lime</option><option>Root beer</option><option>Energy drink</option><option value="custom">Custom</option></select></label>
+                <label id="sodaCustomLabel" hidden>Custom drink <input id="sodaCustom" maxlength="80"></label>
+                <label>Amount (oz) <input id="sodaAmount" type="number" min="0.001" step="0.001" value="12" required></label>
+                <label>Sugar (g, optional) <input id="sodaSugar" type="number" min="0" step="0.001" placeholder="Unknown"></label>
+                <label>Caffeine (mg, optional) <input id="sodaCaffeine" type="number" min="0" step="0.001" placeholder="Unknown"></label>
+                <label>Time <input id="sodaTime" type="time" required></label>
+            </div>
+            <div class="actions amount-buttons" aria-label="Choose an amount">
+                <span>Quick amount:</span><button type="button" class="secondary" data-soda-amount="12">12 oz can</button>
+                <button type="button" class="secondary" data-soda-amount="16">16 oz</button>
+                <button type="button" class="secondary" data-soda-amount="20">20 oz bottle</button>
+            </div>
+            <button type="submit">Log drink</button>
+        </form>
+        <form id="sodaGoalForm" class="row" style="margin-top:20px">
+            <label>Daily limit (oz, optional) <input id="sodaGoal" type="number" min="0" step="0.001" placeholder="No limit"></label>
+            <button type="submit" class="secondary">Save limit</button>
+        </form>
+        <div id="sodaInsights"></div>
+        <h3>Drinks on selected day</h3>
+        <div id="sodaHistory" class="soda-history"></div>
+    </section>
     <section aria-labelledby="habits-heading">
         <h2 id="habits-heading">Your habits</h2>
         <div id="habitCards" class="grid"></div>
@@ -75,5 +127,6 @@
     </section>
 </main>
 <script src="habits.js"></script>
+<script src="soda.js"></script>
 </body>
 </html>

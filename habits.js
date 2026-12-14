@@ -8,6 +8,7 @@
         return;
     }
     const client = window.supabase.createClient('https://uzbbwvihkfzdbnowhglc.supabase.co', 'sb_publishable_a6YEwdDOpkZ6BI8pHXVPnQ_WlFMlHmf');
+    window.seshatHabitsClient = client;
     let user;
     let definitions = [];
     let logs = [];

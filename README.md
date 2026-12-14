@@ -6,6 +6,13 @@ The terminal hub for the SeShat Suite of apps.
 Apply `supabase/migrations/20261214000000_habit_definitions.sql` in the
 Supabase SQL Editor to enable habit settings and dashboard insights. This
 uses the existing `habit_logs` table and keeps existing entries intact.
+Apply `supabase/migrations/20261214010000_soda_tracking.sql` as well to enable
+the drinks tracker. It stores drink type, amount in ounces, time, and optional
+sugar and caffeine values separately from existing habit logs. Enter nutrition
+values for the amount consumed; missing values are shown as unknown, not zero.
+One serving is 12 oz. Set an optional daily limit, edit or remove entries, and
+view seven-day averages and the last 30 days of activity. Streaks count days
+with logged drinks, ending on the selected day, up to 30 days.
 Sign in on the Hub, then open Habits to log an amount, edit or remove a
 day's entries, and view the seven days ending on the selected local date.
 Entries added to another day are recorded at noon local time.

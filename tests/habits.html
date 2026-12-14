@@ -5,10 +5,12 @@
 async function run() {
     const source = await (await fetch('../SeShatHabits.html')).text();
     const common = await (await fetch('../habits-common.js')).text();
+    const sodaCommon = await (await fetch('../soda-common.js')).text();
+    const sodaApp = await (await fetch('../soda.js')).text();
     const app = await (await fetch('../habits.js')).text();
     const dashboard = await (await fetch('../habits-dashboard.js')).text();
     const setup = function () {
-        window.rows = {habit_definitions: [], habit_logs: []};
+        window.rows = {habit_definitions: [], habit_logs: [], soda_logs: [], soda_settings: []};
         window.confirm = () => true;
         window.failTable = '';
         window.supabase = {createClient: () => window.mockClient};
@@ -16,7 +18,7 @@ async function run() {
             auth: {getUser: async () => ({data: {user: {id: 'user'}}, error: null})},
             channel: () => ({on() {return this;}, subscribe() {return this;}}),
             from(table) {
-                let operation = 'select', values, filters = [], from = 0, to = Infinity;
+                let operation = 'select', values, filters = [], from = 0, to = Infinity, single = false;
                 const query = {
                     select() {return this;}, insert(value) {operation = 'insert'; values = value; return this;},
                     upsert(value) {operation = 'upsert'; values = value; return this;},
@@ -26,6 +28,7 @@ async function run() {
                     gte(key, value) {filters.push(row => row[key] >= value); return this;},
                     lt(key, value) {filters.push(row => row[key] < value); return this;},
                     order() {return this;}, range(start, end) {from = start; to = end; return this;},
+                    maybeSingle() {single = true; return this;},
                     then(resolve, reject) {
                         if (window.failTable === table) return Promise.resolve({error: {message: 'offline'}, data: null}).then(resolve, reject);
                         const rows = window.rows[table];
@@ -33,12 +36,13 @@ async function run() {
                         let data = matched;
                         if (operation === 'insert') rows.push({...values, id: 'log-' + (rows.length + 1)});
                         if (operation === 'upsert') {
-                            const existing = rows.find(row => row.user_id === values.user_id && row.category === values.category);
+                            const existing = rows.find(row => row.user_id === values.user_id && (table === 'soda_settings' || row.category === values.category));
                             if (existing) Object.assign(existing, values); else rows.push({...values});
                         }
                         if (operation === 'update') matched.forEach(row => Object.assign(row, values));
                         if (operation === 'delete') window.rows[table] = rows.filter(row => !matched.includes(row));
-                        if (operation === 'select' && table === 'habit_logs') data = matched.slice().sort((a, b) => b.logged_at.localeCompare(a.logged_at)).slice(from, to + 1);
+                        if (operation === 'select' && (table === 'habit_logs' || table === 'soda_logs')) data = matched.slice().sort((a, b) => b.logged_at.localeCompare(a.logged_at)).slice(from, to + 1);
+                        if (single) data = data[0] || null;
                         return Promise.resolve({data, error: null}).then(resolve, reject);
                     }
                 };
@@ -50,7 +54,9 @@ async function run() {
     document.body.append(frame);
     frame.srcdoc = source.replace(/<script src="https:[^"]+"><\/script>/, '<script>(' + setup.toString() + ')();<\/script>')
         .replace('<script src="habits-common.js"><\/script>', '<script>' + common + '<\/script>')
-        .replace('<script src="habits.js"><\/script>', '<script>' + app + '<\/script>');
+        .replace('<script src="soda-common.js"><\/script>', '<script>' + sodaCommon + '<\/script>')
+        .replace('<script src="habits.js"><\/script>', '<script>' + app + '<\/script>')
+        .replace('<script src="soda.js"><\/script>', '<script>' + sodaApp + '<\/script>');
     await new Promise(resolve => {frame.onload = resolve;});
     const win = frame.contentWindow, doc = frame.contentDocument;
     const get = selector => doc.querySelector(selector);
@@ -67,6 +73,27 @@ async function run() {
     get('#selectedDate').value = '2001-03-08';
     get('#selectedDate').dispatchEvent(new win.Event('change'));
     await wait(() => !get('#status').textContent, 'historical load');
+    await wait(() => !get('#sodaStatus').textContent && get('#sodaSummary').textContent.includes('0 oz'), 'drinks load');
+    get('#sodaType').value = 'custom';
+    get('#sodaType').dispatchEvent(new win.Event('change'));
+    get('#sodaCustom').value = 'Ginger <ale>';
+    get('[data-soda-amount="20"]').click();
+    get('#sodaSugar').value = '0';
+    get('#sodaTime').value = '14:30';
+    submit(get('#sodaForm'));
+    await wait(() => win.rows.soda_logs.length === 1 && get('#sodaHistory form'), 'log drink');
+    check(win.rows.soda_logs[0].sugar_g === 0 && win.rows.soda_logs[0].caffeine_mg === null, 'zero and unknown remain distinct');
+    check(win.SeshatHabits.dateKey(new Date(win.rows.soda_logs[0].logged_at)) === '2001-03-08', 'drink uses selected day');
+    check(!get('#sodaHistory ale'), 'drink names are escaped');
+    check(get('#sodaSummary').textContent.includes('20 oz') && get('#sodaSummary').textContent.includes('1 unknown'), 'drink totals and unknown nutrition');
+    get('#sodaGoal').value = '12';
+    submit(get('#sodaGoalForm'));
+    await wait(() => get('#sodaLimitProgress').textContent.includes('Over limit'), 'drink limit');
+    get('#sodaHistory input[name="amount"]').value = '8';
+    submit(get('#sodaHistory form'));
+    await wait(() => win.rows.soda_logs[0].amount_oz === 8 && get('#sodaLimitProgress').textContent.includes('Within limit'), 'edit drink');
+    get('#sodaHistory [data-delete]').click();
+    await wait(() => win.rows.soda_logs.length === 0 && get('#sodaHistory').textContent.includes('No drinks'), 'delete drink');
     get('[data-action="add"][data-category="water"]').click();
     await wait(() => win.rows.habit_logs.length === 1 && get('#history form'), 'log water');
     check(win.SeshatHabits.dateKey(new Date(win.rows.habit_logs[0].logged_at)) === '2001-03-08', 'log uses selected local day');
