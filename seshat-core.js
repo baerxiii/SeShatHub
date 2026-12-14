@@ -54,8 +54,9 @@ function createIos12SupabaseShim(url, anonKey) {
         var isHead = false;
         var wantCount = false;
         var filters = [];
-        var orderClause = null;
+        var orderClauses = [];
         var limitCount = null;
+        var rangeStart = null;
 
         function encodeVal(v) {
             return encodeURIComponent(String(v));
@@ -66,11 +67,14 @@ function createIos12SupabaseShim(url, anonKey) {
             for (var i = 0; i < filters.length; i++) {
                 qs.push(filters[i]);
             }
-            if (orderClause) {
-                qs.push("order=" + encodeURIComponent(orderClause));
+            if (orderClauses.length) {
+                qs.push("order=" + encodeURIComponent(orderClauses.join(",")));
             }
             if (limitCount !== null) {
                 qs.push("limit=" + encodeURIComponent(String(limitCount)));
+            }
+            if (rangeStart !== null) {
+                qs.push("offset=" + encodeURIComponent(String(rangeStart)));
             }
 
             var reqUrl = url + "/rest/v1/" + encodeURIComponent(table) + (qs.length ? "?" + qs.join("&") : "");
@@ -137,13 +141,22 @@ function createIos12SupabaseShim(url, anonKey) {
                 filters.push(encodeURIComponent(col) + "=gte." + encodeVal(val));
                 return builder;
             },
+            lt: function(col, val) {
+                filters.push(encodeURIComponent(col) + "=lt." + encodeVal(val));
+                return builder;
+            },
             order: function(col, opts) {
                 var dir = (opts && opts.ascending === false) ? "desc" : "asc";
-                orderClause = col + "." + dir;
+                orderClauses.push(col + "." + dir);
                 return builder;
             },
             limit: function(n) {
                 limitCount = n;
+                return builder;
+            },
+            range: function(from, to) {
+                rangeStart = from;
+                limitCount = to - from + 1;
                 return builder;
             },
             insert: function(payload) {

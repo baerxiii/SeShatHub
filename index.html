@@ -1078,6 +1078,22 @@ body {
         </div>
     </div>
 
+    <a href="SeShatHabits.html" class="stat-card">
+        <span>🎯 Habit goals today</span>
+        <h2 id="habitGoals">Loading…</h2>
+        <small id="habitGoalsDetail">Daily goals</small>
+    </a>
+    <a href="SeShatHabits.html" class="stat-card">
+        <span>📋 Latest habit entry</span>
+        <h2 id="habitLatest">Loading…</h2>
+        <small id="habitLatestDetail">Last 7 days</small>
+    </a>
+    <a href="SeShatHabits.html" class="stat-card">
+        <span>📈 Habit trend</span>
+        <h2 id="habitWeek">Loading…</h2>
+        <small id="habitWeekDetail">Last 7 days</small>
+    </a>
+
 </section>
 
 <!-- LOCAL WEATHER & FUELFI RADAR -->
@@ -1392,6 +1408,8 @@ body {
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="seshat-core.js"></script>
+<script src="habits-common.js"></script>
+<script src="habits-dashboard.js"></script>
 
 <script>
 
@@ -2058,6 +2076,7 @@ async function showDashboard(){
 
         loadDashboardStats();
         loadRecentActivity(user.id);
+        loadHabitInsights(sb, user.id);
     }
 }
 
@@ -2121,7 +2140,8 @@ async function quickLogHabit(category, quantity, buttonEl){
 
     await Promise.all([
         loadDashboardStats(),
-        loadRecentActivity(user.id)
+        loadRecentActivity(user.id),
+        loadHabitInsights(sb, user.id)
     ]);
 
     if(buttonEl){
@@ -2273,19 +2293,17 @@ async function loadDashboardStats(){
 
     var startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
-
-    var habitRes = await sb
-        .from("habit_logs")
-        .select("category, quantity")
-        .eq("user_id", user.id)
-        .gte("logged_at", startOfDay.toISOString());
-
-    if (habitRes.error) {
-        console.error("Habit logs error:", habitRes.error);
+    var habits;
+    try {
+        var localDay = SeshatHabits.dateKey(startOfDay);
+        habits = await SeshatHabits.loadLogs(sb, user.id, localDay, localDay);
+    } catch (error) {
+        console.error("Habit logs error:", error);
+        ["waterCount", "coffeeCount", "cigaretteCount", "jointCount"].forEach(function(id) {
+            document.getElementById(id).innerText = "Unavailable";
+        });
         return;
     }
-
-    var habits = Array.isArray(habitRes.data) ? habitRes.data : [];
 
     var waterTotal = habits
         .filter(function(h) { return h.category && h.category.toLowerCase() === "water"; })
@@ -2296,10 +2314,12 @@ async function loadDashboardStats(){
         .reduce(function(sum, row) { return sum + (Number(row.quantity) || 0); }, 0);
 
     var cigarettes = habits
-        .filter(function(h) { return h.category && h.category.toLowerCase() === "cigarette"; }).length;
+        .filter(function(h) { return h.category && h.category.toLowerCase() === "cigarette"; })
+        .reduce(function(sum, row) { return sum + (Number(row.quantity) || 0); }, 0);
 
     var joints = habits
-        .filter(function(h) { return h.category && h.category.toLowerCase() === "joint"; }).length;
+        .filter(function(h) { return h.category && h.category.toLowerCase() === "joint"; })
+        .reduce(function(sum, row) { return sum + (Number(row.quantity) || 0); }, 0);
 
     document.getElementById("waterCount").innerText = waterTotal.toFixed(2);
     document.getElementById("coffeeCount").innerText = coffeeTotal;
@@ -2327,6 +2347,12 @@ document.addEventListener("visibilitychange", function() {
     if (document.visibilityState === "visible") {
         updateHeroClock();
         loadDashboardStats();
+        var sb = getSB();
+        if (sb && sb.auth) {
+            sb.auth.getUser().then(function(result) {
+                if (result.data && result.data.user) loadHabitInsights(sb, result.data.user.id);
+            });
+        }
     }
 });
 

@@ -1,452 +1,132 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-
-<title>Smoking Tracker</title>
-
+<title>SeShat Habits</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-
+<script src="habits-common.js"></script>
+<script src="soda-common.js"></script>
 <style>
-body{
-    background:#121212;
-    color:white;
-    font-family:Arial, sans-serif;
-    margin:0;
-    padding:20px;
-}
-
-.container{
-    max-width:500px;
-    margin:auto;
-}
-
-.header{
-    text-align:center;
-    margin-bottom:30px;
-}
-
-.date{
-    color:#9ca3af;
-    font-size:14px;
-}
-
-.card{
-    background:#1f1f1f;
-    border-radius:16px;
-    padding:25px;
-    margin-bottom:20px;
-    box-shadow:0 2px 10px rgba(0,0,0,0.3);
-}
-
-.title{
-    text-align:center;
-    font-size:22px;
-    margin-bottom:15px;
-}
-
-.counter{
-    text-align:center;
-    font-size:58px;
-    font-weight:bold;
-    margin:20px 0;
-}
-
-.controls{
-    display:flex;
-    justify-content:center;
-    gap:30px;
-}
-
-button{
-    width:70px;
-    height:70px;
-    border:none;
-    border-radius:50%;
-    font-size:32px;
-    cursor:pointer;
-}
-
-.plus{
-    background:#22c55e;
-    color:white;
-}
-
-.minus{
-    background:#ef4444;
-    color:white;
-}
-
-.summary{
-    background:#1f1f1f;
-    padding:20px;
-    border-radius:16px;
-    text-align:center;
-}
-
-.stat{
-    margin:10px 0;
-}
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: radial-gradient(ellipse at top, #25345a 0, #101827 50%); color: #e5edf8; font: 16px/1.5 Arial, sans-serif; }
+    main { max-width: 1200px; margin: auto; padding: 24px; }
+    a { color: #7dd3fc; }
+    h1 { margin-bottom: 4px; }
+    h2, h3 { margin-top: 0; }
+    .muted { color: #aab9cc; }
+    .toolbar, .actions, .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .toolbar { justify-content: space-between; margin: 24px 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+    .card, .panel { background: #1d293b; border: 1px solid #35445a; border-radius: 16px; padding: 20px; }
+    .card { border-top: 3px solid #38bdf8; box-shadow: 0 12px 30px #0002; }
+    .card:nth-child(4n+2) { border-top-color: #c084fc; }
+    .card:nth-child(4n+3) { border-top-color: #2dd4bf; }
+    .card:nth-child(4n+4) { border-top-color: #fbbf24; }
+    .panel { margin-top: 20px; }
+    .count { font-size: 2rem; font-weight: bold; margin: 8px 0; }
+    button, input, select { font: inherit; border-radius: 8px; padding: 8px 10px; }
+    input, select { background: #101827; color: white; border: 1px solid #64748b; max-width: 100%; }
+    button { background: #075985; color: white; border: 1px solid #38bdf8; cursor: pointer; }
+    button.secondary { background: #334155; border-color: #64748b; }
+    button:disabled { opacity: .5; cursor: wait; }
+    button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid #7dd3fc; outline-offset: 2px; }
+    label { display: grid; gap: 4px; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .status { min-height: 1.5em; color: #fbbf24; }
+    .history-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid #41516a; padding: 12px 0; }
+    .history-row:first-child { border-top: 0; }
+    .trend { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin-top: 10px; }
+    .trend div { background: #243a52; border-radius: 6px; padding: 6px 2px; text-align: center; font-size: .75rem; overflow-wrap: anywhere; }
+    .trend strong { display: block; color: #bae6fd; }
+    .soda-panel { background: linear-gradient(135deg, #263050, #1d293b 65%); border-color: #665a86; }
+    .section-heading { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+    .eyebrow { color: #d8b4fe; font-size: .8rem; letter-spacing: .12em; font-weight: bold; text-transform: uppercase; }
+    .soda-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 16px 0; }
+    .metric { background: #111d31; border-radius: 12px; padding: 12px; }
+    .metric strong { display: block; font-size: 1.25rem; color: #e9d5ff; }
+    .metric small { color: #b6c5d8; }
+    .progress { height: 9px; background: #111d31; border-radius: 9px; overflow: hidden; }
+    .progress span { display: block; height: 100%; background: #c084fc; }
+    .bar-chart { display: flex; align-items: end; gap: 3px; height: 85px; margin: 12px 0; }
+    .bar-chart span { flex: 1; min-width: 2px; background: #a78bfa; border-radius: 4px 4px 0 0; }
+    .amount-buttons { margin: 8px 0 14px; }
+    .soda-history form { align-items: end; }
+    .soda-history label { min-width: 100px; flex: 1; }
+    .soda-history input { width: 100%; }
+    .badge { display: inline-block; background: #543c79; color: #f3e8ff; border-radius: 999px; padding: 3px 10px; font-size: .8rem; }
 </style>
 </head>
-
 <body>
-
-<div class="container">
-
-    <div class="header">
-        <div style="margin-bottom:15px;">
-
-    <a
-        href="index.html"
-        style="
-            color:white;
-            text-decoration:none;
-            background:#374151;
-            padding:10px 15px;
-            border-radius:10px;
-            display:inline-block;
-        ">
-
-        ← Back to Dashboard
-
-    </a>
-
-</div>
-        <h1>Smoking Tracker</h1>
-        <div class="date" id="currentDate"></div>
+<main>
+    <a href="index.html">← Back to dashboard</a>
+    <h1>SeShat Habits</h1>
+    <p class="muted">Track your habits, set your own goals, and explore your progress.</p>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+    <div class="toolbar">
+        <label>Viewing day <input type="date" id="selectedDate"></label>
+        <button type="button" class="secondary" id="today">Today</button>
     </div>
-
-    <div class="card">
-
-        <div class="title">🚬 Cigarettes</div>
-
-        <div class="counter" id="cigaretteCount">0</div>
-
-        <div class="controls">
-            <button class="minus" onclick="removeHabit('cigarette')">-</button>
-            <button class="plus" onclick="addHabit('cigarette')">+</button>
-        </div>
-
-    </div>
-
-    <div class="card">
-
-        <div class="title">🌿 Joints</div>
-
-        <div class="counter" id="jointCount">0</div>
-
-        <div class="controls">
-            <button class="minus" onclick="removeHabit('joint')">-</button>
-            <button class="plus" onclick="addHabit('joint')">+</button>
-        </div>
-
-    </div>
-
-    <div class="card">
-
-    <div class="title">💧 Water</div>
-
-    <div class="counter" id="waterCount">
-        0.00
-    </div>
-
-    <div style="text-align:center;margin-bottom:15px;">
-        Litres
-    </div>
-
-    <div class="controls">
-
-        <button
-            class="plus"
-            onclick="addHabit('water',0.25)">
-            ¼
-        </button>
-
-        <button
-            class="plus"
-            onclick="addHabit('water',0.5)">
-            ½
-        </button>
-
-    </div>
-
-</div>
-
-    <div class="card">
-
-    <div class="title">☕ Coffee</div>
-
-    <div class="counter" id="coffeeCount">
-        0
-    </div>
-
-    <div style="text-align:center;margin-bottom:15px;">
-        Ounces
-    </div>
-
-    <div class="controls">
-
-        <button
-            class="plus"
-            onclick="addHabit('coffee',10)">
-            S
-        </button>
-
-        <button
-            class="plus"
-            onclick="addHabit('coffee',14)">
-            M
-        </button>
-
-        <button
-            class="plus"
-            onclick="addHabit('coffee',20)">
-            L
-        </button>
-
-    </div>
-
-</div>
-
-<div class="card">
-
-    <div class="title">
-        📅 Day Selector
-    </div>
-
-    <input
-        type="date"
-        id="selectedDate"
-        style="
-            width:100%;
-            padding:10px;
-            border-radius:10px;
-            margin-top:10px;
-        "
-    >
-
-</div>
-    
-    <div class="summary">
-        <h3>Today's Summary</h3>
-
-        <div class="stat">
-            Cigarettes: <span id="summaryCigs">0</span>
-        </div>
-
-        <div class="stat">
-            Joints: <span id="summaryJoints">0</span>
-        </div>
-
-        <div class="stat">
-    Water:
-    <span id="summaryWater">0.00</span> L
-</div>
-
-<div class="stat">
-    Coffee:
-    <span id="summaryCoffee">0</span> oz
-</div>
-
-    </div>
-
-</div>
-
-<script>
-
-const SUPABASE_URL = "https://uzbbwvihkfzdbnowhglc.supabase.co";
-const SUPABASE_KEY = "sb_publishable_a6YEwdDOpkZ6BI8pHXVPnQ_WlFMlHmf";
-
-const client = supabase.createClient(
-    SUPABASE_URL,
-    SUPABASE_KEY
-);
-
-let currentUser = null;
-
-document.getElementById("currentDate").innerText =
-new Date().toLocaleDateString(undefined,{
-    weekday:"long",
-    year:"numeric",
-    month:"long",
-    day:"numeric"
-});
-
-async function getUser() {
-
-    const {
-        data: { user }
-    } = await client.auth.getUser();
-
-    currentUser = user;
-
-    if(!currentUser){
-        alert("User not logged in.");
-        return;
-    }
-   
-    await loadTotals();
-    setupRealtime();
-}
-
-    async function addHabit(category, quantity = 1){
-
-    await client
-      .from("habit_logs")
-      .insert({
-          user_id: currentUser.id,
-          category: category,
-          quantity: quantity
-      });
-
-    await loadTotals();
-}
-
-async function removeHabit(category){
-
-    const start = new Date();
-    start.setHours(0,0,0,0);
-
-    const { data } = await client
-      .from("habit_logs")
-      .select("*")
-      .eq("user_id", currentUser.id)
-      .eq("category", category)
-      .gte("logged_at", start.toISOString())
-      .order("logged_at", { ascending:false })
-      .limit(1);
-
-    if(data && data.length){
-
-        await client
-          .from("habit_logs")
-          .delete()
-          .eq("id", data[0].id);
-
-        loadTotals();
-    }
-}
-
-async function loadTotals(selectedDate = null){
-
-    const start =
-    selectedDate
-    ? new Date(selectedDate)
-    : new Date();
-
-start.setHours(
-    0,0,0,0
-);
-
-const end =
-    new Date(start);
-
-end.setDate(
-    end.getDate() + 1
-);
-
-
-   const { data } = await client
-      .from("habit_logs")
-      .select("*")
-      .eq("user_id", currentUser.id)
-      .gte(
-          "logged_at",
-          start.toISOString()
-      )
-      .lt(
-          "logged_at",
-          end.toISOString()
-      );
-
-    const cigarettes =
-        data.filter(x => x.category === "cigarette").length;
-
-    const joints =
-        data.filter(x => x.category === "joint").length;
-
-    const water =
-    data
-      .filter(x => x.category === "water")
-      .reduce(
-          (sum,row) =>
-          sum + Number(row.quantity),
-          0
-      );
-
-const coffee =
-    data
-      .filter(x => x.category === "coffee")
-      .reduce(
-          (sum,row) =>
-          sum + Number(row.quantity),
-          0
-      );
-
-    document.getElementById("cigaretteCount").innerText =
-        cigarettes;
-
-    document.getElementById("jointCount").innerText =
-        joints;
-
-    document.getElementById("waterCount").innerText =
-    water.toFixed(2);
-
-document.getElementById("coffeeCount").innerText =
-    coffee;
-
-    document.getElementById("summaryCigs").innerText =
-        cigarettes;
-
-    document.getElementById("summaryJoints").innerText =
-        joints;
-    
-document.getElementById("summaryWater").innerText =
-    water.toFixed(2);
-
-document.getElementById("summaryCoffee").innerText =
-    coffee;
-    
-}
-
-function setupRealtime(){
-
-    client
-      .channel("habit_updates")
-      .on(
-          "postgres_changes",
-          {
-              event:"*",
-              schema:"public",
-              table:"habit_logs"
-          },
-          () => {
-              loadTotals();
-          }
-      )
-      .subscribe();
-}
-
-    document
-.getElementById(
-    "selectedDate"
-)
-.addEventListener(
-    "change",
-    function(){
-
-        loadTotals(
-            this.value
-        );
-
-    }
-);
-
-getUser();
-
-</script>
-
+    <section class="panel soda-panel" aria-labelledby="soda-heading">
+        <div class="section-heading"><div><div class="eyebrow">Drinks tracker</div><h2 id="soda-heading">Soda &amp; more</h2></div><span class="badge">12 oz = 1 serving</span></div>
+        <p class="muted">Log soda or energy drinks for the selected day. Sugar and caffeine are optional; use the label for your drink.</p>
+        <div id="sodaStatus" class="status" role="status" aria-live="polite"></div>
+        <div id="sodaSummary" class="soda-summary"></div>
+        <div id="sodaLimitProgress"></div>
+        <form id="sodaForm">
+            <div class="form-grid">
+                <label>Drink type <select id="sodaType"><option>Cola</option><option>Diet cola</option><option>Lemon-lime</option><option>Root beer</option><option>Energy drink</option><option value="custom">Custom</option></select></label>
+                <label id="sodaCustomLabel" hidden>Custom drink <input id="sodaCustom" maxlength="80"></label>
+                <label>Amount (oz) <input id="sodaAmount" type="number" min="0.001" step="0.001" value="12" required></label>
+                <label>Sugar (g, optional) <input id="sodaSugar" type="number" min="0" step="0.001" placeholder="Unknown"></label>
+                <label>Caffeine (mg, optional) <input id="sodaCaffeine" type="number" min="0" step="0.001" placeholder="Unknown"></label>
+                <label>Time <input id="sodaTime" type="time" required></label>
+            </div>
+            <div class="actions amount-buttons" aria-label="Choose an amount">
+                <span>Quick amount:</span><button type="button" class="secondary" data-soda-amount="12">12 oz can</button>
+                <button type="button" class="secondary" data-soda-amount="16">16 oz</button>
+                <button type="button" class="secondary" data-soda-amount="20">20 oz bottle</button>
+            </div>
+            <button type="submit">Log drink</button>
+        </form>
+        <form id="sodaGoalForm" class="row" style="margin-top:20px">
+            <label>Daily limit (oz, optional) <input id="sodaGoal" type="number" min="0" step="0.001" placeholder="No limit"></label>
+            <button type="submit" class="secondary">Save limit</button>
+        </form>
+        <div id="sodaInsights"></div>
+        <h3>Drinks on selected day</h3>
+        <div id="sodaHistory" class="soda-history"></div>
+    </section>
+    <section aria-labelledby="habits-heading">
+        <h2 id="habits-heading">Your habits</h2>
+        <div id="habitCards" class="grid"></div>
+        <div id="archivedHabits"></div>
+    </section>
+    <section class="panel" aria-labelledby="form-heading">
+        <h2 id="form-heading">Add a habit</h2>
+        <p class="muted">Units stay fixed after creation so past entries keep their meaning. Built-in names also stay fixed for the dashboard.</p>
+        <form id="habitForm">
+            <div class="form-grid">
+                <label>Name <input id="habitName" maxlength="80" required></label>
+                <label>Unit (optional) <input id="habitUnit" maxlength="30" placeholder="e.g. minutes"></label>
+                <label>Quick-add amount <input id="habitStep" type="number" min="0.001" step="0.001" value="1" required></label>
+                <label>Daily goal (optional) <input id="habitGoal" type="number" min="0" step="0.001"></label>
+                <label>Goal type <select id="habitDirection"><option value="at_least">At least</option><option value="at_most">At most</option></select></label>
+            </div>
+            <div class="actions">
+                <button type="submit">Save habit</button>
+                <button type="button" class="secondary" id="cancelEdit" hidden>Cancel editing</button>
+            </div>
+        </form>
+    </section>
+    <section class="panel" aria-labelledby="history-heading">
+        <h2 id="history-heading">Day history</h2>
+        <p class="muted">Edit an amount or remove an entry. Changes apply to the selected day.</p>
+        <div id="history"></div>
+    </section>
+</main>
+<script src="habits.js"></script>
+<script src="soda.js"></script>
 </body>
 </html>
