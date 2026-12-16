@@ -1,6 +1,15 @@
 # SeShatHub
 The terminal hub for the SeShat Suite of apps.
 
+## Legacy iOS
+
+On iOS 9 and older, the Hub opens a simplified online-only view. Sign in to
+view, add, edit and delete tasks and notes, mark tasks complete, and pin notes.
+New items use the default Work category; new tasks use Medium priority and
+have no due date. Use a newer device for the other apps, detailed task fields,
+reminders and offline access. Removing a session from the device does not
+revoke it on the server.
+
 ## SeShat Habits
 
 Apply `supabase/migrations/20261214000000_habit_definitions.sql` in the
