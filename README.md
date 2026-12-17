@@ -5,6 +5,8 @@ The terminal hub for the SeShat Suite of apps.
 
 On iOS 9 and older, the Hub opens a simplified online-only view. Sign in to
 view, add, edit and delete tasks and notes, mark tasks complete, and pin notes.
+Pantry also opens this view on iOS devices without native dialog support,
+including iOS 12.
 Use **Pantry shopping lists** to create personal lists and add, edit, check or
 remove items on accessible personal and shared lists. List changes are online
 only; checkout, inventory, and other Pantry features require a newer device.
