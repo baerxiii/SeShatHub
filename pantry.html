@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <script>
-if (/iPhone|iPad|iPod/.test(navigator.userAgent) && /OS [1-9]_/.test(navigator.userAgent)) {
+if (/iPhone|iPad|iPod/.test(navigator.userAgent) &&
+    (/OS [1-9]_/.test(navigator.userAgent) || typeof document.createElement("dialog").showModal !== "function")) {
     location.replace("./legacy.html#pantry");
 }
 </script>
