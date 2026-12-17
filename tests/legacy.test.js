@@ -9,7 +9,9 @@ const storageKey = "sb-uzbbwvihkfzdbnowhglc-auth-token";
 
 function setup(initialSession, respond) {
     const ids = ["status", "login", "app", "user", "tasks", "notes", "loginForm", "email", "password",
-        "logout", "forget", "refresh", "taskForm", "taskTitle", "noteForm", "noteTitle", "noteContent"];
+        "logout", "forget", "refresh", "taskForm", "taskTitle", "noteForm", "noteTitle", "noteContent",
+        "pantryRefresh", "pantryLists", "pantryItems", "pantryListForm", "pantryListName",
+        "pantryItemForm", "pantryItemName", "pantryItemQuantity", "pantryItemUnit"];
     function element() {
         return {
             children: [], value: "", hidden: false, textContent: "",
@@ -118,3 +120,60 @@ test("reports a missing or inaccessible item instead of claiming a save", () => 
     app.elements.tasks.children[0].children[2].onclick();
     assert.match(app.elements.status.textContent, /could not be saved/);
 });
+    test("loads shared lists and adds and checks items using the list owner's identity", () => {
+        const app = setup(session(future), (method, url) => {
+            if (url.includes("/pantry_lists?")) return { data: [{ id: "list-1", user_id: "owner-1", name: "Shared", household_id: "house-1" }] };
+            if (url.includes("/pantry_items?") && method === "GET") return { data: [{ id: "item-1", name: "Milk", quantity: 2, unit: "L", checked: false }] };
+            if (method === "PATCH") return { data: [{ id: "item-1" }] };
+            return { data: [] };
+        });
+        app.elements.pantryRefresh.onclick();
+        assert.match(app.elements.pantryLists.children[0].textContent, /shared/);
+        app.elements.pantryItemName.value = "Bread";
+        app.elements.pantryItemQuantity.value = "2";
+        app.elements.pantryItemUnit.value = "loaves";
+        submit(app.elements.pantryItemForm);
+        const add = app.requests.find(r => r.method === "POST" && r.url.endsWith("/pantry_items"));
+        assert.deepEqual(JSON.parse(JSON.stringify(add.body)), { user_id: "owner-1", list_id: "list-1", name: "Bread", quantity: 2, unit: "loaves" });
+        app.elements.pantryItems.children[0].children[2].onclick();
+        const update = app.requests.find(r => r.method === "PATCH");
+        assert.match(update.url, /list_id=eq.list-1&user_id=eq.owner-1/);
+        assert.equal(update.body.checked, true);
+    });
+
+    test("selects newly created list and rejects invalid quantities", () => {
+        const app = setup(session(future), (method, url) => {
+            if (method === "POST" && url.endsWith("/pantry_lists")) return { data: [{ id: "new" }] };
+            if (url.includes("/pantry_lists?")) return { data: [
+                { id: "old", user_id: "user-1", name: "Old" },
+                { id: "new", user_id: "user-1", name: "New" }
+            ] };
+            return { data: [] };
+        });
+        app.elements.pantryListName.value = "New";
+        submit(app.elements.pantryListForm);
+        assert.equal(app.elements.pantryLists.value, "new");
+        app.elements.pantryItemName.value = "Eggs";
+        app.elements.pantryItemQuantity.value = "0";
+        submit(app.elements.pantryItemForm);
+        assert.match(app.elements.status.textContent, /quantity greater than zero/);
+        assert.equal(app.requests.filter(r => r.method === "POST" && r.url.endsWith("/pantry_items")).length, 0);
+    });
+
+    test("failed pantry load clears the old selection and prevents writes", () => {
+        let fail = false;
+        const app = setup(session(future), (method, url) => {
+            if (url.includes("/pantry_lists?")) return fail
+                ? { status: 500, data: { message: "offline" } }
+                : { data: [{ id: "list-1", user_id: "user-1", name: "List" }] };
+            return { data: [] };
+        });
+        app.elements.pantryRefresh.onclick();
+        fail = true;
+        app.elements.pantryRefresh.onclick();
+        app.elements.pantryItemName.value = "Milk";
+        app.elements.pantryItemQuantity.value = "1";
+        submit(app.elements.pantryItemForm);
+        assert.match(app.elements.status.textContent, /select a shopping list/i);
+        assert.equal(app.requests.filter(r => r.method === "POST" && r.url.endsWith("/pantry_items")).length, 0);
+    });

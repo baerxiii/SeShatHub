@@ -5,7 +5,8 @@ main { max-width: 720px; margin: auto; padding: 16px; }
 h1, h2 { margin: 16px 0 8px; }
 section section, #login { margin: 20px 0; padding: 16px; background: #1e293b; border-radius: 8px; }
 label { display: block; margin-top: 10px; }
-input, textarea { display: block; width: 100%; padding: 10px; border: 1px solid #94a3b8; border-radius: 4px; font: inherit; }
+input, textarea, select { display: block; width: 100%; padding: 10px; border: 1px solid #94a3b8; border-radius: 4px; font: inherit; }
+a { color: #7dd3fc; }
 button { margin: 10px 8px 0 0; padding: 9px 12px; border: 0; border-radius: 4px; background: #2563eb; color: white; font: inherit; }
 button:disabled { opacity: .5; }
 .item { margin-top: 12px; padding: 12px; border: 1px solid #64748b; border-radius: 4px; overflow-wrap: break-word; word-wrap: break-word; }

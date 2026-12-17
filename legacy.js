@@ -5,6 +5,8 @@
     var storageKey = "sb-uzbbwvihkfzdbnowhglc-auth-token";
     var session = null;
     var busy = false;
+    var pantryLists = [];
+    var pantryActive = null;
 
     function el(id) { return document.getElementById(id); }
     function status(message) { el("status").textContent = message; }
@@ -14,7 +16,8 @@
         xhr.setRequestHeader("apikey", key);
         xhr.setRequestHeader("Authorization", "Bearer " + (token || key));
         if (body !== null) xhr.setRequestHeader("Content-Type", "application/json");
-        if (path.indexOf("/rest/v1/") === 0 && (method === "PATCH" || method === "DELETE")) {
+        if (path.indexOf("/rest/v1/") === 0 && (method === "PATCH" || method === "DELETE" ||
+            (method === "POST" && path === "/rest/v1/pantry_lists"))) {
             xhr.setRequestHeader("Prefer", "return=representation");
         }
         xhr.onload = function () {
@@ -87,6 +90,15 @@
         el("tasks").textContent = "";
         el("notes").textContent = "";
         el("user").textContent = "";
+        pantryLists = [];
+        pantryActive = null;
+        el("pantryLists").textContent = "";
+        el("pantryLists").disabled = true;
+        el("pantryItems").textContent = "";
+        el("pantryListName").value = "";
+        el("pantryItemName").value = "";
+        el("pantryItemQuantity").value = "1";
+        el("pantryItemUnit").value = "";
     }
     function loadAll(notice) {
         run(function (done) {
@@ -181,6 +193,148 @@
         });
         if (!notes.length) list.textContent = "No notes.";
     }
+    function loadPantryItems(done) {
+        el("pantryItems").textContent = "";
+        if (!pantryActive) {
+            el("pantryItems").textContent = "Select or create a shopping list.";
+            done();
+            return;
+        }
+        var path = "/rest/v1/pantry_items?select=*&list_id=eq." + encodeURIComponent(pantryActive.id) +
+            "&user_id=eq." + encodeURIComponent(pantryActive.user_id) + "&order=created_at.asc";
+        api("GET", path, null, function (err, items) {
+            if (err || !Array.isArray(items)) { done("Could not load Pantry items: " + (err || "invalid response")); return; }
+            renderPantryItems(items);
+            done();
+        });
+    }
+    function loadPantry(preferredId) {
+        run(function (done) {
+            api("GET", "/rest/v1/pantry_lists?select=*&order=created_at.asc", null, function (err, lists) {
+                if (err || !Array.isArray(lists)) {
+                    pantryActive = null;
+                    pantryLists = [];
+                    el("pantryLists").textContent = "";
+                    el("pantryLists").disabled = true;
+                    el("pantryItems").textContent = "";
+                    done("Could not load Pantry lists: " + (err || "invalid response"));
+                    return;
+                }
+                pantryLists = lists;
+                pantryActive = null;
+                var select = el("pantryLists");
+                select.textContent = "";
+                lists.forEach(function (list) {
+                    var option = document.createElement("option");
+                    option.value = list.id;
+                    option.textContent = list.name + (list.household_id ? " (shared)" : " (personal)");
+                    select.appendChild(option);
+                    if (list.id === preferredId) pantryActive = list;
+                });
+                if (!pantryActive && lists.length) pantryActive = lists[0];
+                select.disabled = !pantryActive;
+                if (pantryActive) select.value = pantryActive.id;
+                loadPantryItems(done);
+            });
+        });
+    }
+    function pantryChange(id, method, data) {
+        var list = pantryActive;
+        if (!list) { status("Select a shopping list first."); return; }
+        run(function (done) {
+            var path = "/rest/v1/pantry_items?id=eq." + encodeURIComponent(id) +
+                "&list_id=eq." + encodeURIComponent(list.id) + "&user_id=eq." + encodeURIComponent(list.user_id);
+            api(method, path, data, function (err, changed) {
+                if (err) { done("Could not save Pantry item: " + err); return; }
+                if (!Array.isArray(changed) || changed.length !== 1) {
+                    done("The Pantry item could not be saved. Refresh and try again.");
+                    return;
+                }
+                loadPantryItems(done);
+            });
+        });
+    }
+    function renderPantryItems(items) {
+        var container = el("pantryItems");
+        container.textContent = "";
+        items.forEach(function (entry) {
+            var box = item(container, entry.name, (entry.checked ? "In cart" : "To buy") +
+                " - " + entry.quantity + (entry.unit ? " " + entry.unit : ""));
+            button(box, entry.checked ? "Remove from cart" : "Add to cart", function () {
+                pantryChange(entry.id, "PATCH", { checked: !entry.checked });
+            });
+            button(box, "Edit", function () {
+                var name = window.prompt("Item name", entry.name);
+                if (name === null) return;
+                var quantity = window.prompt("Quantity", String(entry.quantity));
+                if (quantity === null) return;
+                var unit = window.prompt("Unit", entry.unit || "");
+                if (unit === null) return;
+                var amount = Number(quantity);
+                if (!name.trim() || name.trim().length > 200 || !quantity.trim() || !isFinite(amount) || amount <= 0) {
+                    status("Enter an item name and a quantity greater than zero.");
+                    return;
+                }
+                pantryChange(entry.id, "PATCH", { name: name.trim(), quantity: amount, unit: unit.trim() });
+            });
+            button(box, "Delete", function () {
+                if (window.confirm("Remove this item from the shopping list?")) pantryChange(entry.id, "DELETE", null);
+            });
+        });
+        if (!items.length) container.textContent = "No items on this list.";
+    }
+    el("pantryRefresh").onclick = function () { loadPantry(pantryActive && pantryActive.id); };
+    el("pantryLists").onchange = function () {
+        if (busy) {
+            if (pantryActive) el("pantryLists").value = pantryActive.id;
+            return;
+        }
+        var id = el("pantryLists").value;
+        pantryActive = null;
+        pantryLists.forEach(function (list) { if (list.id === id) pantryActive = list; });
+        run(function (done) { loadPantryItems(done); });
+    };
+    el("pantryListForm").onsubmit = function (event) {
+        event.preventDefault();
+        var name = el("pantryListName").value.trim();
+        if (!name || name.length > 120) { status("Enter a list name of up to 120 characters."); return; }
+        run(function (done) {
+            api("POST", "/rest/v1/pantry_lists", { user_id: session.user.id, name: name }, function (err, created) {
+                if (err) { done("Could not create Pantry list: " + err); return; }
+                if (!Array.isArray(created) || created.length !== 1 || !created[0].id) {
+                    done("List creation returned an invalid response. Refresh Pantry before retrying.");
+                    return;
+                }
+                el("pantryListName").value = "";
+                done();
+                loadPantry(created[0].id);
+            });
+        });
+    };
+    el("pantryItemForm").onsubmit = function (event) {
+        event.preventDefault();
+        if (!pantryActive) { status("Load and select a shopping list first."); return; }
+        var name = el("pantryItemName").value.trim();
+        var quantity = el("pantryItemQuantity").value.trim();
+        var amount = Number(quantity);
+        if (!name || name.length > 200 || !quantity || !isFinite(amount) || amount <= 0) {
+            status("Enter an item name and a quantity greater than zero.");
+            return;
+        }
+        var list = pantryActive;
+        run(function (done) {
+            api("POST", "/rest/v1/pantry_items", {
+                user_id: list.user_id, list_id: list.id, name: name,
+                quantity: amount, unit: el("pantryItemUnit").value.trim()
+            }, function (err) {
+                if (err) { done("Could not add Pantry item: " + err); return; }
+                el("pantryItemName").value = "";
+                el("pantryItemQuantity").value = "1";
+                el("pantryItemUnit").value = "";
+                loadPantryItems(done);
+            });
+        });
+    };
     el("loginForm").onsubmit = function (event) {
         event.preventDefault();
         run(function (done) {

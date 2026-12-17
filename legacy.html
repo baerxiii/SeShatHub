@@ -29,8 +29,31 @@
         <button id="logout" type="button">Sign out</button>
         <button id="forget" type="button">Remove session from this device</button>
         <button id="refresh" type="button">Refresh tasks and notes</button>
-        <p>This view supports tasks and notes while online. Other apps, reminders and offline access require a newer device.</p>
-        <section>
+        <p>This view supports tasks, notes and Pantry shopping lists while online. Other apps, reminders and offline access require a newer device.</p>
+        <nav><a href="#pantry">Pantry</a> | <a href="#legacyTasks">Tasks</a> | <a href="#legacyNotes">Notes</a></nav>
+        <section id="pantry">
+            <h2>Pantry shopping lists</h2>
+            <p>Open personal or shared lists, add and edit items, or check items into your cart. New lists are personal. Checkout and other Pantry features require a newer device.</p>
+            <button type="button" id="pantryRefresh">Load or refresh Pantry</button>
+            <form id="pantryListForm">
+                <label for="pantryListName">New personal list</label>
+                <input id="pantryListName" maxlength="120" required>
+                <button type="submit">Create list</button>
+            </form>
+            <label for="pantryLists">Shopping list</label>
+            <select id="pantryLists" disabled></select>
+            <form id="pantryItemForm">
+                <label for="pantryItemName">Item name</label>
+                <input id="pantryItemName" maxlength="200" required>
+                <label for="pantryItemQuantity">Quantity</label>
+                <input id="pantryItemQuantity" type="number" min="0" step="any" value="1" required>
+                <label for="pantryItemUnit">Unit (optional)</label>
+                <input id="pantryItemUnit">
+                <button type="submit">Add item</button>
+            </form>
+            <div id="pantryItems"></div>
+        </section>
+        <section id="legacyTasks">
             <h2>Tasks</h2>
             <form id="taskForm">
                 <label for="taskTitle">New task</label>
@@ -39,7 +62,7 @@
             </form>
             <div id="tasks"></div>
         </section>
-        <section>
+        <section id="legacyNotes">
             <h2>Notes</h2>
             <form id="noteForm">
                 <label for="noteTitle">Title</label>
