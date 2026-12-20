@@ -21,27 +21,27 @@
       --border: #334155;
     }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--text); padding: 16px; }
+    body { margin: 0; background: #0f172a; background: var(--bg); color: #f8fafc; color: var(--text); padding: 16px; }
     header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
     h1 { margin: 0; font-size: 1.3rem; }
     h2, h3 { margin-top: 0; font-size: 1.05rem; }
-    .sub { color: var(--muted); font-size: 0.88rem; }
+    .sub { color: #94a3b8; color: var(--muted); font-size: 0.88rem; }
     .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
     button {
-      background: var(--panel); color: var(--text); border: 1px solid var(--border);
+      background: #1e293b; background: var(--panel); color: #f8fafc; color: var(--text); border: 1px solid #334155; border-color: var(--border);
       padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 0.88rem;
     }
     button:hover { border-color: var(--accent); }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
-    button.primary { background: var(--accent); color: #052e16; border: none; font-weight: 600; }
+    button.primary { background: #22c55e; background: var(--accent); color: #052e16; border: none; font-weight: 600; }
     button.primary:hover:not(:disabled) { background: var(--accent-dark); color: #fff; }
-    button.active { background: var(--accent); color: #052e16; border: none; font-weight: 600; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
-    label { display: block; font-size: 0.8rem; color: var(--muted); margin-top: 8px; margin-bottom: 4px; }
+    button.active { background: #22c55e; background: var(--accent); color: #052e16; border: none; font-weight: 600; }
+    .grid-2 { display: block; display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+    .card { background: #1e293b; background: var(--panel); border: 1px solid #334155; border-color: var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    label { display: block; font-size: 0.8rem; color: #94a3b8; color: var(--muted); margin-top: 8px; margin-bottom: 4px; }
     input, select, textarea {
-      width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
-      background: var(--panel-2); color: var(--text); font-size: 0.9rem;
+      width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid #334155; border-color: var(--border);
+      background: #0b1120; background: var(--panel-2); color: #f8fafc; color: var(--text); font-size: 0.9rem;
     }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     .row > * { flex: 1 1 120px; }
@@ -59,6 +59,10 @@
     .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.76rem; background: var(--panel-2); border: 1px solid var(--border); }
     .badge-done { color: #86efac; border-color: #16a34a; }
     .badge-open { color: #fde68a; border-color: #ca8a04; }
+    @media (max-width: 1100px) {
+      button, select { min-height: 44px; }
+      .row > *, .tabs > * { margin: 0 8px 8px 0; }
+    }
   </style>
 </head>
 <body>
@@ -229,6 +233,7 @@
         <div class="row" style="margin-top: 8px;">
           <button type="button" id="glean-scorecard-btn">Glean Pars, Yards &amp; Tees from Scorecard</button>
         </div>
+        <p class="sub">On iOS 9, scan on a newer device; saved courses will appear here after refresh.</p>
         <label for="course-layout-url">Course Layout / Map Image URL (optional)</label>
         <input id="course-layout-url" type="text" placeholder="https://..." />
 
@@ -476,6 +481,30 @@
     var AUTH_STORAGE_KEY = "sb-" + PROJECT_REF + "-auth-token";
     var memorySessionFallback = null;
     var refreshInFlight = null;
+    var useGolfFallback = false;
+
+    function golfRequest(url, options) {
+      if (typeof window.fetch === "function") return window.fetch(url, options);
+      return new Promise(function(resolve, reject) {
+        var xhr = new XMLHttpRequest();
+        xhr.open(options.method || "GET", url, true);
+        xhr.timeout = 30000;
+        var headers = options.headers || {};
+        Object.keys(headers).forEach(function(name) {
+          xhr.setRequestHeader(name, headers[name]);
+        });
+        xhr.onload = function() {
+          resolve({
+            ok: xhr.status >= 200 && xhr.status < 300,
+            status: xhr.status,
+            text: function() { return Promise.resolve(xhr.responseText); }
+          });
+        };
+        xhr.onerror = function() { reject(new Error("Network error. Check your connection.")); };
+        xhr.ontimeout = function() { reject(new Error("Request timed out. Please try again.")); };
+        xhr.send(options.body === undefined ? null : options.body);
+      });
+    }
 
     function findAuthStorageKey() {
       try {
@@ -552,7 +581,7 @@
         return Promise.resolve(sess);
       }
 
-      var sdkAuth = (window.seshat && window.seshat.supabase && window.seshat.supabase.auth)
+      var sdkAuth = (!useGolfFallback && window.seshat && window.seshat.supabase && window.seshat.supabase.auth)
         ? window.seshat.supabase.auth
         : null;
 
@@ -595,7 +624,7 @@
 
     function directTokenRefresh(refreshToken) {
       if (!refreshToken) return Promise.resolve(null);
-      return fetch(SUPABASE_URL + "/auth/v1/token?grant_type=refresh_token", {
+      return golfRequest(SUPABASE_URL + "/auth/v1/token?grant_type=refresh_token", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -642,7 +671,9 @@
         var filters = [];
         var orders = [];
         var limitVal = null;
-        var wantSingle = false;
+        var singleMode = null;
+        var method = "GET";
+        var body;
 
         function executeOnce(method, body) {
           var qs = ["select=" + encodeURIComponent(cols)];
@@ -659,7 +690,7 @@
           if (body !== undefined && method !== "GET") {
             opts.body = JSON.stringify(body);
           }
-          return fetch(reqUrl, opts).then(function(res) {
+          return golfRequest(reqUrl, opts).then(function(res) {
             return res.text().then(function(txt) {
               var parsed = null;
               if (txt) {
@@ -673,9 +704,14 @@
                 };
                 return { data: null, error: errObj, _rawText: txt, _status: res.status };
               }
-              if (wantSingle) {
-                var row = Array.isArray(parsed) ? (parsed[0] || null) : parsed;
-                return { data: row, error: null };
+              if (singleMode && Array.isArray(parsed)) {
+                if (parsed.length > 1 || (singleMode === "single" && parsed.length !== 1)) {
+                  return { data: null, error: { message: "Expected " + (singleMode === "single" ? "one row" : "at most one row") + ", received " + parsed.length + "." } };
+                }
+                return { data: parsed[0] || null, error: null };
+              }
+              if (singleMode === "single" && !parsed) {
+                return { data: null, error: { message: "Expected one row, received none." } };
               }
               return { data: parsed, error: null };
             });
@@ -725,52 +761,29 @@
             return builder;
           },
           single: function() {
-            wantSingle = true;
-            limitVal = 1;
-            return run("GET");
+            singleMode = "single";
+            return builder;
           },
           maybeSingle: function() {
-            wantSingle = true;
-            limitVal = 1;
-            return run("GET");
+            singleMode = "maybe";
+            return builder;
           },
           insert: function(payload) {
-            return {
-              select: function() {
-                wantSingle = true;
-                return run("POST", payload);
-              },
-              then: function(res, rej) {
-                return run("POST", payload).then(res, rej);
-              }
-            };
+            method = "POST";
+            body = payload;
+            return builder;
           },
           update: function(payload) {
-            return {
-              eq: function(k, v) {
-                filters.push(encodeURIComponent(k) + "=eq." + encodeURIComponent(String(v)));
-                return {
-                  select: function() {
-                    wantSingle = true;
-                    return run("PATCH", payload);
-                  },
-                  then: function(res, rej) {
-                    return run("PATCH", payload).then(res, rej);
-                  }
-                };
-              }
-            };
+            method = "PATCH";
+            body = payload;
+            return builder;
           },
           delete: function() {
-            return {
-              eq: function(k, v) {
-                filters.push(encodeURIComponent(k) + "=eq." + encodeURIComponent(String(v)));
-                return run("DELETE");
-              }
-            };
+            method = "DELETE";
+            return builder;
           },
           then: function(res, rej) {
-            return run("GET").then(res, rej);
+            return run(method, body).then(res, rej);
           }
         };
         return builder;
@@ -780,7 +793,7 @@
         from: function(table) { return makeBuilder(table); },
         rpc: function(fnName, params) {
           function callRpcOnce() {
-            return fetch(url + "/rest/v1/rpc/" + encodeURIComponent(fnName), {
+            return golfRequest(url + "/rest/v1/rpc/" + encodeURIComponent(fnName), {
               method: "POST",
               headers: headers(),
               body: JSON.stringify(params || {})
@@ -838,16 +851,19 @@
       };
     }
 
-    var sb = (window.seshat && window.seshat.supabase)
-      ? window.seshat.supabase
-      : createFallbackGolfClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    var sharedClient = window.seshat && window.seshat.supabase;
+    var isOlderIos = /iPhone|iPad|iPod/.test(navigator.userAgent || "") &&
+      /OS (?:[1-9]|10|11|12)_/.test(navigator.userAgent || "");
+    useGolfFallback = isOlderIos || !sharedClient || typeof sharedClient.from !== "function" ||
+      typeof sharedClient.from("golf_scores").update !== "function";
+    var sb = useGolfFallback ? createFallbackGolfClient(SUPABASE_URL, SUPABASE_ANON_KEY) : sharedClient;
 
     if (!sb.rpc) {
       var fallbackClient = createFallbackGolfClient(SUPABASE_URL, SUPABASE_ANON_KEY);
       sb.rpc = fallbackClient.rpc;
     }
 
-    if (window.seshat && window.seshat.supabase && window.seshat.supabase.auth) {
+    if (!useGolfFallback && window.seshat && window.seshat.supabase && window.seshat.supabase.auth) {
       if (typeof window.seshat.supabase.auth.getSession === "function") {
         window.seshat.supabase.auth.getSession().then(function(sRes) {
           if (sRes && sRes.data && sRes.data.session) {
@@ -894,7 +910,8 @@
 
     var newRoundDateEl = document.getElementById("new-round-date");
     if (newRoundDateEl) {
-      newRoundDateEl.valueAsDate = new Date();
+      var today = new Date();
+      newRoundDateEl.value = today.getFullYear() + "-" + ("0" + (today.getMonth() + 1)).slice(-2) + "-" + ("0" + today.getDate()).slice(-2);
     }
 
     function isRoundCompleted(round) {
@@ -1020,7 +1037,7 @@
         var traveled = 0;
         for (var i = 0; i < shotsArr.length; i++) {
           var d = Number(shotsArr[i].distance_to_next_yards);
-          if (Number.isFinite(d) && d > 0) traveled += d;
+          if (isFinite(d) && d > 0) traveled += d;
         }
         return { yards: Math.max(0, Math.round(holeTotalYards - traveled)), mode: "Est. Remaining" };
       }
@@ -1178,11 +1195,13 @@
             distance_to_green_yards: distToGreenYards,
             distance_to_next_yards: computedDist
           }).select().single().then(function(insRes) {
+            if (insRes.error) throw insRes.error;
             var afterPrev = Promise.resolve();
             if (prevShot && computedDist != null && sb.from("golf_shots").update) {
               afterPrev = sb.from("golf_shots").update({ distance_to_next_yards: computedDist }).eq("id", prevShot.id);
             }
-            return afterPrev.then(function() {
+            return afterPrev.then(function(prevRes) {
+              if (prevRes && prevRes.error) throw prevRes.error;
               return insRes.data;
             });
           });
@@ -1336,13 +1355,13 @@
 
         if (firstErr) {
           setGlobalStatus("Supabase error: " + firstErr.message, true);
-        } else {
-          setGlobalStatus(
-            "Connected — " + ((coursesRes.data && coursesRes.data.length) || 0) + " course(s), " +
-            ((playersRes.data && playersRes.data.length) || 0) + " player(s), " +
-            ((roundsRes.data && roundsRes.data.length) || 0) + " round(s)."
-          );
+          return;
         }
+        setGlobalStatus(
+          "Connected — " + ((coursesRes.data && coursesRes.data.length) || 0) + " course(s), " +
+          ((playersRes.data && playersRes.data.length) || 0) + " player(s), " +
+          ((roundsRes.data && roundsRes.data.length) || 0) + " round(s)."
+        );
 
         state.courses = coursesRes.data || [];
         state.holes = holesRes.data || [];
@@ -1429,6 +1448,19 @@
         var scoresRes = results[0];
         var shotsRes = results[1];
         var photosRes = results[2];
+        var firstErr = scoresRes.error || shotsRes.error || photosRes.error;
+        if (firstErr) {
+          state.scores = [];
+          state.shots = [];
+          state.gpsPhotos = [];
+          updateActiveRoundPlayerSelector();
+          renderScorecard();
+          renderSingleHole();
+          renderShots();
+          renderGpsPhotos();
+          setGlobalStatus("Unable to refresh round: " + firstErr.message, true);
+          return;
+        }
 
         state.scores = scoresRes.data || [];
         state.shots = (shotsRes.data || []).map(function(s) {
@@ -1828,7 +1860,9 @@
         renderScorecard();
         renderSingleHole();
         if (clamped > prevStrokes) {
-          return recordShotSpotForStroke(playerId, holeNumber, clamped);
+          return recordShotSpotForStroke(playerId, holeNumber, clamped).catch(function(err) {
+            setGlobalStatus("Score saved, but the shot could not be saved: " + (err && err.message ? err.message : String(err)), true);
+          });
         }
       });
     }
@@ -2323,8 +2357,8 @@
           statusEl.className = "status error";
           return;
         }
-        if (typeof Tesseract === "undefined") {
-          statusEl.textContent = "Tesseract.js is not loaded.";
+        if (typeof WebAssembly === "undefined" || typeof Tesseract === "undefined") {
+          statusEl.textContent = "Scorecard scanning is unavailable on this device. Scan on a newer device, then refresh here.";
           statusEl.className = "status error";
           return;
         }
